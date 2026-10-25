@@ -3,12 +3,17 @@ import { canRecordTransfer, customFieldDefaultValue, customFieldId, isCustomFiel
 import { currentTime, errorMessageZh, evaluateAmount, formatMoney, normalizeDate, parseNoteTags, today, uniqueStrings } from "./utils";
 import type { TransactionStore } from "./transaction-store";
 import { translate } from "./locales";
+import { priceDraft } from "./finance";
+import { betaEnabled } from "./beta";
 
 export class TransactionModal extends Modal {
+  private saving = false;
   private draft: TransactionDraft;
   private pendingAttachments: File[] = [];
   private previewUrls: string[] = [];
   private errorEl!: HTMLElement;
+  private entryCurrency: string;
+  private entryRate: number;
 
   constructor(
     app: App,
@@ -17,10 +22,14 @@ export class TransactionModal extends Modal {
     private readonly existing: Transaction | null,
     private readonly forceContinuous: boolean,
     private readonly targetMonth: string,
-    private readonly onSaved: () => Promise<void>
+    private readonly onSaved: () => Promise<void>,
+    seed?: TransactionDraft
   ) {
     super(app);
-    this.draft = existing ? this.copyExisting(existing) : this.emptyDraft();
+    this.draft = existing ? this.copyExisting(existing) : seed ? { ...seed, tags: [...seed.tags], attachments: [...seed.attachments], customValues: { ...seed.customValues }, finance: seed.finance ? { ...seed.finance } : undefined } : this.emptyDraft();
+    this.entryCurrency = this.draft.finance?.currency ?? settings.finance.baseCurrency;
+    this.entryRate = this.draft.finance?.rate ?? 1;
+    if (this.draft.finance) { this.draft.expression = String(this.draft.finance.nativeAmount); this.draft.amount = this.draft.finance.nativeAmount; }
   }
 
   onOpen(): void {
@@ -28,6 +37,21 @@ export class TransactionModal extends Modal {
     this.setTitle(translate(this.existing ? "编辑账目" : "开始记账", this.settings.language));
     const content = this.contentEl;
     content.empty();
+
+    if (this.draft.finance || betaEnabled(this.settings, "currencies") && Object.keys(this.settings.finance.rates).length) {
+      new Setting(content).setName(translate("币种", this.settings.language)).addDropdown((dropdown) => dropdown
+        .addOptions(Object.fromEntries([...new Set([this.entryCurrency, this.settings.finance.baseCurrency, ...Object.keys(this.settings.finance.rates)])].map((code) => [code, code])))
+        .setValue(this.entryCurrency).onChange((value) => {
+          this.entryCurrency = value;
+          this.entryRate = value === this.settings.finance.baseCurrency ? 1 : this.settings.finance.rates[value]?.rate ?? 0;
+          rateInput.setValue(String(this.entryRate));
+          rateSetting.setDesc(`1 ${this.entryCurrency} → ${this.settings.finance.baseCurrency}`);
+        }));
+      let rateInput: TextComponent;
+      const rateSetting = new Setting(content).setName(translate("汇率", this.settings.language)).setDesc(`1 ${this.entryCurrency} → ${this.settings.finance.baseCurrency}`).addText((text) => {
+        rateInput = text; text.setValue(String(this.entryRate)).onChange((value) => this.entryRate = Number(value));
+      });
+    }
 
     const timeSetting = new Setting(content).setName("时间");
     timeSetting.settingEl.addClass("bookkeeping-datetime-setting");
@@ -108,12 +132,13 @@ export class TransactionModal extends Modal {
         optionSettings.set(field, setting);
       } else if (field === "type") {
         const setting = new Setting(content).setName("类型");
-        const typeOptions = Object.fromEntries(this.settings.typeOrder.map((type) => [type, this.settings.typeLabels[type] ?? type]));
+        const typeOptions = Object.fromEntries([...new Set([this.draft.type, ...this.settings.typeOrder])].map((type) => [type, this.settings.typeLabels[type] ?? translate(type, this.settings.language)]));
         if (!transferAvailable && this.settings.typeOrder.includes("转账")) {
           setting.setDesc(this.settings.enableAccount ? "转账需至少添加两个账户" : "转账需先启用账户，并至少添加两个账户");
         }
         setting.addDropdown((dropdown) => {
           dropdown.addOptions(typeOptions);
+          if (this.draft.finance?.kind) dropdown.setDisabled(true);
           const transferOption = dropdown.selectEl.querySelector<HTMLOptionElement>('option[value="转账"]');
           if (transferOption && !transferAvailable) {
             transferOption.disabled = true;
@@ -197,6 +222,8 @@ export class TransactionModal extends Modal {
       .setButtonText(this.existing ? "保存修改" : "保存账目")
       .setCta()
       .onClick(() => { void (async () => {
+        if (this.saving) return;
+        this.saving = true;
         try {
           await this.submit();
           if (!this.existing && (this.forceContinuous || this.settings.mobileContinuousEntry)) {
@@ -219,7 +246,7 @@ export class TransactionModal extends Modal {
           }
         } catch (error) {
           this.errorEl.setText(errorMessageZh(error, "账目保存失败，请检查输入和存储目录"));
-        }
+        } finally { this.saving = false; }
       })(); });
 
     window.setTimeout(() => titleInput?.inputEl.focus(), 50);
@@ -258,16 +285,18 @@ export class TransactionModal extends Modal {
       }
     }
     if (errors.length) throw new Error(errors.join("\n"));
+    const savedDraft = this.draft.finance || this.entryCurrency !== this.settings.finance.baseCurrency ? priceDraft(this.draft, this.settings, this.entryCurrency, this.draft.amount, this.entryRate) : this.draft;
     for (const file of this.pendingAttachments) {
       const stored = await this.store.saveAttachment(file, this.draft);
       this.draft.attachments = [...new Set([...this.draft.attachments, stored.path])];
     }
     this.pendingAttachments = [];
-    if (this.existing) await this.store.update(this.existing, this.draft);
-    else await this.store.create(this.draft);
+    savedDraft.attachments = this.draft.attachments;
+    if (this.existing) await this.store.update(this.existing, savedDraft);
+    else await this.store.create(savedDraft);
     new Notice(this.existing
       ? translate("账目已更新", this.settings.language)
-      : `${translate("已记录：", this.settings.language)}${this.draft.title} ${formatMoney(this.draft.amount, this.settings.currency, this.settings.numberGrouping)}`);
+      : `${translate("已记录：", this.settings.language)}${this.draft.title} ${formatMoney(savedDraft.amount, this.settings.currency, this.settings.numberGrouping)}`);
     await this.onSaved();
   }
 
@@ -406,6 +435,7 @@ export class TransactionModal extends Modal {
 
   private copyExisting(transaction: Transaction): TransactionDraft {
     return {
+      ...(transaction.finance ? { finance: { ...transaction.finance } } : {}),
       date: transaction.date,
       time: transaction.time,
       type: transaction.type,

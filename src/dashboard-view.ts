@@ -4,6 +4,11 @@ import type { AccountConfig, BookkeepingSettings, CalendarMetric, ChartKind, Cha
 import { canRecordTransfer, customFieldDefaultValue, customFieldId, customFieldKey, isCustomFieldKey } from "./types";
 import { currentMonth, errorMessageZh, evaluateAmount, formatDateDisplay, formatMoney, formatMonthDisplay, formatWeekdayLabels, monthOf, normalizeDate, roundMoney } from "./utils";
 import { bindPointerSort } from "./pointer-sort";
+import { addDays, effectiveBudgets, forecast, planningOptions } from "./planning";
+import { today } from "./utils";
+import { saveSettingField } from "./settings-write";
+import { ViewsReportModal } from "./views-report-modal";
+import { betaEnabled, hasFinanceFeatures, transactionActionsEnabled } from "./beta";
 
 export const DASHBOARD_VIEW_TYPE = "bookkeeping-dashboard";
 
@@ -72,6 +77,7 @@ export class DashboardView extends ItemView {
   private selectedIds = new Set<string>();
   private deletingIds = new Set<string>();
   private exportIds: string[] = [];
+  private balanceTransactions: Transaction[] = [];
   private tablePage = 1;
   private preferredScrollAnchor = "";
   private scrollElement: HTMLElement | Window = window;
@@ -219,7 +225,14 @@ export class DashboardView extends ItemView {
     const monthChartItems = this.applyFilters(monthItems);
     const tags = this.collectTags(monthItems);
     this.exportIds = filteredItems.map((item) => item.id);
+    this.balanceTransactions = all;
     this.renderHeader(dashboard);
+    const planning = planningOptions(this.plugin.settings);
+    if (betaEnabled(this.plugin.settings, "planning") && planning.showDueSummary && planning.forecastEnabled) {
+      const due = addDays(today(), planning.dueDays);
+      const count = forecast(all, this.plugin.settings, (type) => this.plugin.store.typeEffect(type), today(), Math.max(planning.dueDays, planning.forecastDays)).events.filter((item) => item.date <= due).length;
+      if (count) new ButtonComponent(dashboard.createDiv({ cls: "bookkeeping-due-summary" })).setButtonText(`${this.plugin.t("到期提醒")}: ${count}`).onClick(() => this.plugin.openFinance("planning"));
+    }
     if (!all.length) {
       this.renderEmptyGuide(dashboard);
       this.restoreScroll(scrollTop, tableScrollLeft, scrollAnchors, preferredSelector, preferredOffset, version);
@@ -230,7 +243,7 @@ export class DashboardView extends ItemView {
     this.renderDashboardGrid(dashboard, monthChartItems, filteredItems, all);
     this.renderFilters(dashboard, tableScope, tags);
     const visibleItems = this.sortItems(filteredItems);
-    const pageSize = 100;
+    const pageSize = betaEnabled(this.plugin.settings, "customization") ? planning.pageSize : 100;
     const shouldPaginate = visibleItems.length > pageSize;
     const pageCount = Math.max(1, Math.ceil(visibleItems.length / pageSize));
     this.tablePage = Math.min(Math.max(1, this.tablePage), pageCount);
@@ -384,6 +397,12 @@ export class DashboardView extends ItemView {
       menu.addItem((item) => item.setTitle(this.plugin.t(meta.label)).setIcon(meta.icon).onClick(meta.run));
     }
     if (this.plugin.settings.collapsedHeaderActions.length) menu.addSeparator();
+    if (betaEnabled(this.plugin.settings, "ai")) menu.addItem((item) => item.setTitle(this.plugin.t("AI分析当前筛选账目")).setIcon("sparkles").onClick(() => this.plugin.openAiAnalysis(this.currentFilteredIds(), { month: this.month, filters: { ...this.filters } })));
+    if (hasFinanceFeatures(this.plugin.settings)) menu.addItem((item) => item.setTitle(this.plugin.t("账本管理")).setIcon("landmark").onClick(() => this.plugin.openFinance()));
+    if (betaEnabled(this.plugin.settings, "views") && planningOptions(this.plugin.settings).viewsEnabled) menu.addItem((item) => item.setTitle(this.plugin.t("筛选与月报")).setIcon("bookmark").onClick(() => {
+      const ids = new Set(this.currentFilteredIds());
+      new ViewsReportModal(this.app, this.plugin, this.month, cloneDashboardFilters(this.filters), this.balanceTransactions.filter((item) => ids.has(item.id)), async (month, filters) => { this.month = month; this.filters = cloneDashboardFilters(filters); this.tablePage = 1; await this.render(); }).open();
+    }));
     menu.addItem((item) => item.setTitle(this.plugin.t("配置顶部按钮")).setIcon("sliders-horizontal").onClick(() => new HeaderActionsModal(this.app, this.plugin, () => this.render()).open()));
     menu.addItem((item) => item.setTitle(this.plugin.t("转换旧版账目")).setIcon("replace").onClick(() => this.plugin.openLegacyConverter()));
     menu.showAtMouseEvent(event);
@@ -397,7 +416,7 @@ export class DashboardView extends ItemView {
   private headerActionMeta(action: HeaderAction): { label: string; icon: string; run: () => void } {
     if (action === "export") return { label: "导出CSV文件", icon: "download", run: () => this.plugin.openCsvExporter(this.month, this.currentFilteredIds()) };
     if (action === "import") return { label: "导入CSV文件", icon: "upload", run: () => this.plugin.openCsvImporter() };
-    if (action === "period") return { label: "年度统计", icon: "chart-no-axes-combined", run: () => this.plugin.openPeriodStats(this.month) };
+    if (action === "period") return { label: betaEnabled(this.plugin.settings, "statistics") ? "周期统计" : "年度统计", icon: "chart-no-axes-combined", run: () => this.plugin.openPeriodStats(this.month) };
     if (action === "refresh") return { label: "重新扫描", icon: "refresh-cw", run: () => void this.plugin.restartPlugin() };
     if (action === "tags") return { label: "标签批量管理", icon: "tags", run: () => this.plugin.openTagManager() };
     return { label: "插件设置", icon: "settings", run: () => this.plugin.openPluginSettings() };
@@ -488,7 +507,7 @@ export class DashboardView extends ItemView {
       const quick = heading.createEl("button", { cls: "clickable-icon bookkeeping-panel-quick-action", attr: { "aria-label": chart.kind === "budget" ? "修改预算" : "管理账户与月初余额" } });
       setIcon(quick, "pencil");
       quick.addEventListener("click", () => {
-        if (chart.kind === "budget") new BudgetEditorModal(this.app, this.plugin, () => this.render()).open();
+        if (chart.kind === "budget") new BudgetEditorModal(this.app, this.plugin, () => this.render(), this.month).open();
         else void this.plugin.store.list().then((all) => new OpeningBalanceModal(this.app, this.plugin, this.month, all, async () => this.render()).open());
       });
     }
@@ -801,7 +820,7 @@ export class DashboardView extends ItemView {
   private pieEntries(metric: PieMetric, items: Transaction[]): Array<[string, number]> {
     if (metric === "accountBalance") {
       const selected = new Set(this.filters.accounts);
-      return [...this.plugin.store.accountMonthlyBalances(items, this.month).closing]
+      return [...this.plugin.store.accountMonthlyBalances(this.balanceTransactions, this.month).closing]
         .filter(([account]) => !selected.size || selected.has(account));
     }
     const grouped = new Map<string, number>();
@@ -863,21 +882,23 @@ export class DashboardView extends ItemView {
   }
 
   private renderBudgets(parent: HTMLElement, byCategory: Map<string, number>, total: number): void {
-    const budgets = Object.entries(this.plugin.settings.monthlyBudgets).filter(([, amount]) => amount > 0);
+    const budgets = Object.entries(effectiveBudgets(this.plugin.settings, this.balanceTransactions, this.month, (type) => this.plugin.store.typeEffect(type)));
     if (!budgets.length) {
       parent.createDiv({ cls: "bookkeeping-empty", text: "尚未设置预算" });
       return;
     }
-    for (const [category, budget] of budgets) {
+    for (const [category, detail] of budgets) {
+      const budget = detail.available;
       const spent = category === "总预算" ? total : (byCategory.get(category) ?? 0);
-      const percent = spent / budget * 100;
+      const percent = budget > 0 ? spent / budget * 100 : spent > budget ? 101 : 0;
       const row = parent.createDiv({ cls: "bookkeeping-budget-row", attr: { title: `${category}：${spent}/${budget}` } });
       const label = row.createDiv({ cls: "bookkeeping-bar-label" });
       label.createSpan({ text: category });
       label.createSpan({ text: `${this.money(spent)}/${this.money(budget)}` });
       const track = row.createDiv({ cls: "bookkeeping-progress" });
       const fill = track.createDiv({ cls: `bookkeeping-progress-fill${percent > 100 ? " is-over" : ""}` });
-      fill.setCssStyles({ width: `${Math.min(percent, 100)}%` });
+      fill.setCssStyles({ width: `${Math.max(0, Math.min(percent, 100))}%` });
+      if (detail.carry) row.createDiv({ cls: "bookkeeping-budget-hint", text: `${this.plugin.t("结转")}: ${this.money(detail.carry)}` });
       row.createDiv({ cls: `bookkeeping-budget-hint${percent > 100 ? " is-over" : ""}`, text: percent > 100 ? `超支${this.money(spent - budget)}` : `已用${percent.toFixed(0)}%` });
     }
   }
@@ -1703,7 +1724,7 @@ export class DashboardView extends ItemView {
     } else if (column === "type") {
       const typeOptions = this.plugin.settings.typeOrder.filter((type) => canRecordTransfer(this.plugin.settings) || type !== "转账");
       if (this.canInlineEdit("type")) this.renderInlineChoice(cell, item, "type", typeOptions, item.type, `bookkeeping-type bookkeeping-type-${item.type}`, (value) => this.plugin.settings.typeLabels[value] ?? value);
-      else cell.createSpan({ text: this.plugin.settings.typeLabels[item.type], cls: `bookkeeping-type bookkeeping-type-${item.type}` });
+      else cell.createSpan({ text: this.plugin.settings.typeLabels[item.type] ?? this.plugin.t(item.type), cls: `bookkeeping-type bookkeeping-type-${item.type}` });
     } else if (column === "necessity") {
       const value = item.type === "转账" ? "—" : item.necessity;
       if (this.canInlineEdit("necessity") && item.type !== "转账") this.renderInlineChoice(cell, item, "necessity", this.plugin.settings.necessityOrder, value, `bookkeeping-necessity bookkeeping-necessity-${item.necessity}`, (option) => option === "—" ? option : this.plugin.settings.necessityLabels[option] ?? option);
@@ -1723,11 +1744,13 @@ export class DashboardView extends ItemView {
       if (this.typeEffect(item) === "positive") cell.addClass("bookkeeping-amount-income");
       else if (this.typeEffect(item) === "negative") cell.addClass("bookkeeping-amount-expense");
       const value = `${this.typeEffect(item) === "positive" ? "+" : this.typeEffect(item) === "negative" ? "−" : ""}${this.money(item.amount)}`;
-      if (this.canInlineEdit("amount")) this.renderInlineAmount(cell, item, value);
+      if (this.canInlineEdit("amount") && item.finance) this.iconButton(cell, "pencil", value, () => this.plugin.openMobileEntry(false, item));
+      else if (this.canInlineEdit("amount")) this.renderInlineAmount(cell, item, value);
       else {
         cell.setText(value);
         cell.setAttribute("title", value);
       }
+      if (item.finance) cell.createEl("small", { text: ` ${item.finance.nativeAmount} ${item.finance.currency}`, cls: "bookkeeping-user-text" });
     } else if (column === "note") {
       const note = item.note === "无" ? "" : item.note;
       if (this.canInlineEdit("note")) this.renderInlineText(cell, item, "note", note);
@@ -1773,6 +1796,7 @@ export class DashboardView extends ItemView {
       if (!item.attachments.length) wrap.createSpan({ text: "无", cls: "bookkeeping-empty-value" });
     } else if (column === "actions") {
       const actions = cell.createDiv({ cls: "bookkeeping-row-actions" });
+      if (transactionActionsEnabled(this.plugin.settings, item.finance?.kind)) this.iconButton(actions, "ellipsis", "账目关联操作", () => this.plugin.openFinance("transaction", item));
       if (this.plugin.settings.showEditAction) this.iconButton(actions, "pencil", "编辑", () => this.plugin.openMobileEntry(false, item));
       if (this.plugin.settings.showOpenAction) this.iconButton(actions, "file-text", "打开原始Markdown", () => void this.app.workspace.getLeaf(false).openFile(item.file));
       if (this.plugin.settings.showDeleteAction) this.iconButton(actions, "trash-2", "删除", () => {
@@ -2121,6 +2145,7 @@ export class DashboardView extends ItemView {
         const draft = this.toDraft(item);
         draft.amount = amount;
         draft.expression = expression;
+        if (draft.finance) { draft.finance = { ...draft.finance, nativeAmount: roundMoney(amount / draft.finance.rate) }; }
         await this.plugin.store.update(item, draft);
         await this.render();
       };
@@ -2176,6 +2201,7 @@ export class DashboardView extends ItemView {
 
   private toDraft(item: Transaction): TransactionDraft {
     return {
+      ...(item.finance ? { finance: { ...item.finance } } : {}),
       date: item.date,
       time: item.time,
       type: item.type,
@@ -2446,7 +2472,8 @@ class HeaderActionsModal extends Modal {
   }
 
   private actionLabel(action: HeaderAction): string {
-    return ({ export: "导出CSV文件", import: "导入CSV文件", period: "年度统计", refresh: "刷新", tags: "标签批量管理", settings: "插件设置" } as Record<HeaderAction, string>)[action];
+    if (action === "period") return betaEnabled(this.plugin.settings, "statistics") ? "周期统计" : "年度统计";
+    return ({ export: "导出CSV文件", import: "导入CSV文件", period: "周期统计", refresh: "刷新", tags: "标签批量管理", settings: "插件设置" } as Record<HeaderAction, string>)[action];
   }
 
   private async setActionVisible(action: HeaderAction, visible: boolean): Promise<void> {
@@ -2480,15 +2507,17 @@ class HeaderActionsModal extends Modal {
 
 class BudgetEditorModal extends Modal {
   private value: string;
+  private saving = false;
 
-  constructor(app: App, private readonly plugin: BookkeepingPlugin, private readonly onSaved: () => Promise<void>) {
+  constructor(app: App, private readonly plugin: BookkeepingPlugin, private readonly onSaved: () => Promise<void>, private readonly budgetMonth = currentMonth()) {
     super(app);
-    this.value = Object.entries(plugin.settings.monthlyBudgets).map(([name, amount]) => `${name}=${amount}`).join("\n");
+    this.value = Object.entries(effectiveBudgets(plugin.settings, [], this.budgetMonth, (type) => plugin.store.typeEffect(type))).map(([name, budget]) => `${name}=${budget.base}`).join("\n");
   }
 
   onOpen(): void {
-    this.modalEl.addClass("bookkeeping-modal");
+    this.modalEl.addClass("bookkeeping-modal", "bookkeeping-finance-modal");
     this.setTitle("修改预算");
+    if (betaEnabled(this.plugin.settings, "goals")) new ButtonComponent(this.contentEl).setButtonText(this.plugin.t("预算与目标")).onClick(() => this.plugin.openFinance("goals"));
     new Setting(this.contentEl).setName("预算项目").setDesc("每行填写“分类=金额”，可使用“总预算=3000”").addTextArea((area) => {
       area.inputEl.rows = 9;
       area.setValue(this.value).onChange((value) => this.value = value);
@@ -2497,22 +2526,31 @@ class BudgetEditorModal extends Modal {
     const actions = this.contentEl.createDiv({ cls: "bookkeeping-modal-actions" });
     new ButtonComponent(actions).setButtonText("取消").onClick(() => this.close());
     new ButtonComponent(actions).setButtonText("保存预算").setCta().onClick(() => { void (async () => {
-      const budgets: Record<string, number> = {};
+      if (this.saving) return;
+      const budgets: Record<string, number> = Object.create(null) as Record<string, number>;
       for (const line of this.value.split("\n")) {
         if (!line.trim()) continue;
         const [rawName, rawAmount] = line.split("=");
         const name = rawName?.trim();
         const amount = Number(rawAmount?.trim());
-        if (!name || !Number.isFinite(amount) || amount <= 0) {
+        if (line.split("=").length !== 2 || !name || !/^\d+(?:\.\d{1,2})?$/.test(rawAmount?.trim() ?? "") || !Number.isFinite(amount) || amount <= 0) {
           error.setText(`格式不合法：${line}`);
           return;
         }
         budgets[name] = roundMoney(amount);
       }
-      this.plugin.settings.monthlyBudgets = budgets;
-      await this.plugin.saveSettings();
-      await this.onSaved();
-      this.close();
+      this.saving = true;
+      error.empty();
+      try {
+        const settings = this.plugin.settings;
+        if (betaEnabled(settings, "goals") && planningOptions(settings).rollover !== "off") {
+          await saveSettingField(this.plugin, settings.planning, "budgetBases", { ...settings.planning.budgetBases, [this.budgetMonth]: { ...budgets } });
+        } else await saveSettingField(this.plugin, settings, "monthlyBudgets", budgets);
+        await this.plugin.refreshDashboards();
+        await this.onSaved();
+        this.close();
+      } catch (cause) { error.setText(this.plugin.t(errorMessageZh(cause))); }
+      finally { this.saving = false; }
     })(); });
   }
 }

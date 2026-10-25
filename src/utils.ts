@@ -132,6 +132,26 @@ export function formatTimeDisplay(value: string, format: TimeDisplayFormat): str
 
 export function errorMessageZh(error: unknown, fallback = "操作失败，请稍后重试"): string {
   const message = error instanceof Error ? error.message.trim() : String(error ?? "").trim();
+  const financeErrors: Record<string, string> = {
+    "Invalid ISO currency code": "请输入三位币种代码",
+    "Invalid amount or missing exchange rate": "金额或汇率无效",
+    "Currency snapshot does not match transaction amount": "币种与金额不一致，请重新编辑账目",
+    "Settlement exceeds outstanding amount": "关联金额超过未结清余额",
+    "Linked transaction type cannot be changed": "关联账目的类型不能修改",
+    "Remove related settlements first": "请先删除关联的结算账目",
+    "Linked transactions cannot be split": "关联账目不能拆分",
+    "Split amounts must equal the original amount": "拆分金额合计必须等于原账目",
+    "Split is smaller than currency precision": "拆分金额小于币种精度",
+    "Invalid finance data": "财务扩展数据无效",
+    "Invalid recurrence date": "名称或日期无效",
+    "Invalid due date": "请选择真实存在的有效日期",
+    "Invalid transaction": "内容或金额无效",
+    "Exchange rate request failed": "汇率获取失败，已保留原汇率",
+    "Invalid exchange rate response": "汇率获取失败，已保留原汇率",
+    "Exchange rate response is incomplete": "汇率获取失败，已保留原汇率",
+    "Exchange rate request timed out": "汇率获取失败，已保留原汇率"
+  };
+  if (financeErrors[message]) return financeErrors[message];
   if (!message) return fallback;
   if (/folder.*already exists|already exists.*folder/i.test(message)) return "文件夹已存在，请重新扫描后再试";
   if (/file.*already exists|eexist/i.test(message)) return "同名文件已存在，请更换名称后再试";

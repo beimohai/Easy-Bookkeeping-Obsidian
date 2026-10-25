@@ -1,6 +1,7 @@
 import { App, ButtonComponent, Modal, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
 import type { SettingDefinitionItem } from "obsidian";
 import type BookkeepingPlugin from "./main";
+import { errorMessageZh } from "./utils";
 import type { CustomFieldConfig, CustomFieldKind, EntryField, Language, Necessity, TableColumn, TransactionType, TypeEffect } from "./types";
 import { DEFAULT_SETTINGS, ENTRY_FIELD_LABELS, TABLE_COLUMN_LABELS, canRecordTransfer, customFieldId, customFieldKey, isCustomFieldKey, isReservedTransactionProperty, usableDefaultType } from "./types";
 import qqGroupUrl from "./assets/community/qq-group.jpg";
@@ -10,6 +11,10 @@ import { LANGUAGE_OPTIONS } from "./locales";
 import { formatDateDisplay, formatMonthDisplay } from "./utils";
 import { bindPointerSort } from "./pointer-sort";
 import { VaultFolderSuggest } from "./vault-folder-suggest";
+import { normalizePlanning, planningOptions } from "./planning";
+import { currentMonth } from "./utils";
+import { saveSettingField } from "./settings-write";
+import { BETA_LABELS, betaEnabled, type BetaFeature } from "./beta";
 
 declare const __PLUGIN_VERSION__: string;
 
@@ -37,6 +42,16 @@ function necessityOrder(values: string[]): Necessity[] { return values; }
 export class BookkeepingSettingTab extends PluginSettingTab {
   private draggedOption: EntryField | null = null;
   private draggedColumn: TableColumn | null = null;
+  private availableAiModels: string[] = [];
+  private aiBusy = false;
+
+  private async runAiAction(action: () => Promise<void>): Promise<void> {
+    if (this.aiBusy) return;
+    this.aiBusy = true;
+    try { await action(); }
+    catch (error) { this.plugin.notice(errorMessageZh(error, "AI分析失败")); }
+    finally { this.aiBusy = false; }
+  }
 
   constructor(app: App, private readonly plugin: BookkeepingPlugin) {
     super(app, plugin);
@@ -256,7 +271,6 @@ export class BookkeepingSettingTab extends PluginSettingTab {
       await this.plugin.saveSettingsQuietly();
       this.plugin.openExpressionStorageMigration();
     })(); }));
-
     this.section("快捷键");
     this.heading("桌面版记账快捷键");
     this.shortcutSetting("确认 / 下一步", "confirm");
@@ -264,11 +278,108 @@ export class BookkeepingSettingTab extends PluginSettingTab {
     this.shortcutSetting("下一个选项", "next");
     this.shortcutSetting("返回上一步", "back");
     this.shortcutSetting("关闭", "close");
+    this.betaSettings();
     this.renderWebsiteLinks(containerEl, true);
     this.renderPluginFooter(containerEl);
     this.plugin.applyLanguage(containerEl);
   }
 
+  private aiSettings(containerEl: HTMLElement): void {
+    new Setting(containerEl).setName("API协议").addDropdown((dropdown) => dropdown.addOptions({ "openai-compatible": "Chat Completions", anthropic: "Anthropic Messages", gemini: "Gemini" }).setValue(this.plugin.settings.aiProvider).onChange((value) => { void (async () => {
+      this.plugin.settings.aiProvider = value as typeof this.plugin.settings.aiProvider; this.availableAiModels = []; await this.plugin.saveSettingsQuietly(); this.update();
+    })(); }));
+    new Setting(containerEl).setName("兼容API地址").setDesc("填写接口完整地址或含版本号的基础地址；协议需与服务匹配。")
+      .addText((text) => text.setPlaceholder("https://…/v1/chat/completions").setValue(this.plugin.settings.aiEndpoint).onChange((value) => { void (async () => {
+        this.plugin.settings.aiEndpoint = value.trim(); this.availableAiModels = []; await this.plugin.saveSettingsQuietly();
+      })(); }));
+    new Setting(containerEl).setName("API密钥").setDesc("密钥保存在插件配置中，可能随仓库同步；仅用于接口认证。无认证的本地服务可留空。请勿公开配置文件。").addText((text) => {
+      text.inputEl.type = "password";
+      text.setPlaceholder("可选").setValue(this.plugin.settings.aiApiKey).onChange((value) => { void (async () => {
+        this.plugin.settings.aiApiKey = value.trim(); await this.plugin.saveSettingsQuietly();
+      })(); });
+    });
+    const modelSetting = new Setting(containerEl).setName("模型名称").setDesc("可手动填写，也可从兼容接口读取后选择。");
+    modelSetting.addText((text) => text.setPlaceholder("模型名称").setValue(this.plugin.settings.aiModel).onChange((value) => { void (async () => { this.plugin.settings.aiModel = value.trim(); await this.plugin.saveSettingsQuietly(); })(); }));
+    if (this.availableAiModels.length) modelSetting.addDropdown((dropdown) => dropdown.addOption("", this.plugin.t("请选择")).addOptions(Object.fromEntries(this.availableAiModels.map((model) => [model, model]))).setValue(this.availableAiModels.includes(this.plugin.settings.aiModel) ? this.plugin.settings.aiModel : "").onChange((value) => { void (async () => { if (!value) return; this.plugin.settings.aiModel = value; await this.plugin.saveSettingsQuietly(); this.update(); })(); }));
+    modelSetting.addButton((button) => button.setButtonText("获取模型列表").onClick(() => { void this.runAiAction(async () => {
+      const endpoint = this.plugin.settings.aiEndpoint, provider = this.plugin.settings.aiProvider;
+      const models = await this.plugin.listAiModels();
+      if (endpoint !== this.plugin.settings.aiEndpoint || provider !== this.plugin.settings.aiProvider) return;
+      if (!models.length) throw new Error("接口未返回模型");
+      this.availableAiModels = models; this.update();
+      this.plugin.notice(this.plugin.t("获取模型列表") + ": " + models.length);
+    }); })).addButton((button) => button.setButtonText("测试AI连接").onClick(() => { void this.runAiAction(async () => {
+      await this.plugin.testAi(); this.plugin.notice("AI连接正常");
+    }); }));
+
+  }
+
+  private betaSettings(): void {
+    this.section("Beta功能");
+    const beta = this.plugin.settings.beta;
+    new Setting(this.containerEl).setName(this.plugin.t("启用Beta功能")).setDesc(this.plugin.t("默认关闭，按需启用。关闭仅隐藏入口，保留已有账目和配置。")).addToggle((toggle) => toggle.setValue(beta.enabled).onChange((value) => {
+      void saveSettingField(this.plugin, beta, "enabled", value).then(() => { this.update(); return this.plugin.refreshDashboards(); }).catch((error: unknown) => { toggle.setValue(beta.enabled); this.plugin.notice(errorMessageZh(error)); });
+    }));
+    if (!beta.enabled) return;
+    for (const [feature, label] of Object.entries(BETA_LABELS) as Array<[BetaFeature, string]>) {
+      const group = this.containerEl.createDiv({ cls: "bookkeeping-beta-feature" });
+      new Setting(group).setName(this.plugin.t(label)).addToggle((toggle) => toggle.setValue(beta.features[feature]).onChange((value) => {
+        void saveSettingField(this.plugin, beta, "features", { ...beta.features, [feature]: value }).then(() => { this.update(); return this.plugin.refreshDashboards(); }).catch((error: unknown) => { toggle.setValue(beta.features[feature]); this.plugin.notice(errorMessageZh(error)); });
+      }));
+      if (!betaEnabled(this.plugin.settings, feature)) continue;
+      const options = group.createDiv({ cls: "bookkeeping-beta-options" });
+      if (feature === "ai") this.aiSettings(options);
+      if (feature === "storage") new Setting(options).setName(this.plugin.t("账目存储方式")).setDesc(this.plugin.t("先备份并校验，再移除源文件。请暂停其他设备编辑；恢复备份保留在账本的_bookkeeping-recovery目录中。")).addDropdown((dropdown) => dropdown.addOptions({ single: this.plugin.t("一笔账目一个md文件"), daily: this.plugin.t("一天一个md文件") }).setValue(this.plugin.settings.storageFormat).onChange((value) => { const target = value === "daily" ? "daily" : "single"; if (target !== this.plugin.settings.storageFormat) this.plugin.openStorageMigration(target); this.update(); }));
+      if (["loans", "recurring", "templates", "currencies", "planning", "goals", "health"].includes(feature)) new Setting(options).setName(this.plugin.t(label)).addButton((button) => button.setButtonText(this.plugin.t("管理")).onClick(() => this.plugin.openFinance(feature as "loans" | "recurring" | "templates" | "currencies" | "planning" | "goals" | "health")));
+      if (feature === "planning" || feature === "goals") this.planningSettings(options, feature);
+      if (feature === "customization") this.planningNumber("每页账目数量", "pageSize", 20, 500, options);
+      if (feature === "embeds") this.planningNumber("笔记嵌入默认条数", "embedLimit", 1, 200, options);
+      if (feature === "health") this.planningNumber("健康问题显示上限", "healthLimit", 10, 500, options);
+      if (feature === "views") {
+        new Setting(options).setName(this.plugin.t("月报文件夹")).setDesc(this.plugin.t("留空时保存在账本的月报文件夹；生成新文件，不覆盖已有笔记。")).addText((input) => input.setValue(planningOptions(this.plugin.settings).reportFolder).onChange((value) => { void saveSettingField(this.plugin, this.plugin.settings.planning, "reportFolder", value.trim()).catch((error: unknown) => this.plugin.notice(errorMessageZh(error))); }));
+        this.planningToggle("月报包含账目明细", "reportDetails", "关闭时仅写入收支汇总和筛选范围。", options);
+      }
+    }
+  }
+
+  private planningToggle(label: string, key: "claimsEnabled" | "forecastEnabled" | "goalsEnabled" | "viewsEnabled" | "showDueSummary" | "includeClaims" | "includeLoans" | "includeRecurring" | "reportDetails", description: string, parent = this.containerEl): void {
+    new Setting(parent).setName(this.plugin.t(label)).setDesc(this.plugin.t(description)).addToggle((toggle) => toggle.setValue(planningOptions(this.plugin.settings)[key]).onChange((value) => {
+      void saveSettingField(this.plugin, this.plugin.settings.planning, key, value).catch((error: unknown) => { toggle.setValue(this.plugin.settings.planning[key]); this.plugin.notice(errorMessageZh(error)); });
+    }));
+  }
+  private planningNumber(label: string, key: "dueDays" | "forecastDays" | "pageSize" | "embedLimit" | "healthLimit", min: number, max: number, parent = this.containerEl): void {
+    new Setting(parent).setName(this.plugin.t(label)).setDesc(`${min}–${max}`).addText((input) => {
+      input.inputEl.type = "number"; input.inputEl.min = String(min); input.inputEl.max = String(max); input.inputEl.step = "1";
+      input.setValue(String(planningOptions(this.plugin.settings)[key])).onChange((value) => {
+        if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) return;
+        void saveSettingField(this.plugin, this.plugin.settings.planning, key, Number(value)).catch((error: unknown) => { input.setValue(String(this.plugin.settings.planning[key])); this.plugin.notice(errorMessageZh(error)); });
+      });
+    });
+  }
+  private planningSettings(parent: HTMLElement, feature: "planning" | "goals"): void {
+    normalizePlanning(this.plugin.settings);
+    const group = parent.createEl("details", { cls: "bookkeeping-planning-settings" });
+    group.createEl("summary", { text: this.plugin.t("设置") });
+    const description = "关闭不删除已有数据和实际账目。";
+    if (feature === "planning") {
+    this.planningToggle("待报销与待退款", "claimsEnabled", description, group);
+    this.planningToggle("未来现金流", "forecastEnabled", description, group);
+    this.planningToggle("仪表盘到期提醒", "showDueSummary", "显示提醒入口，不发送后台通知。", group);
+    this.planningNumber("提前提醒天数", "dueDays", 0, 365, group);
+    this.planningNumber("预测天数", "forecastDays", 1, 366, group);
+    this.planningToggle("预测包含预计到账", "includeClaims", "仅计算未关闭且已设置到期日期的待办。", group);
+    this.planningToggle("预测包含借贷", "includeLoans", "仅计算未结清且已设置到期日期的本金。", group);
+    this.planningToggle("预测包含周期规则", "includeRecurring", "跳过已生成的账目，按当前汇率估算。", group);
+    } else {
+    this.planningToggle("储蓄目标", "goalsEnabled", description, group);
+    new Setting(group).setName(this.plugin.t("预算结转")).setDesc(this.plugin.t("从启用月份累计；修改预算按所选月份保存，历史月份不被覆盖。")).addDropdown((input) => input.addOptions({ off: this.plugin.t("关闭"), positive: this.plugin.t("仅结转结余"), all: this.plugin.t("结余与超支均结转") }).setValue(this.plugin.settings.planning.rollover).onChange((value) => {
+      const options = this.plugin.settings.planning;
+      const next = { ...options, rollover: value as typeof options.rollover };
+      if (value !== "off" && !next.rolloverStart) { next.rolloverStart = currentMonth(); next.budgetBases = { ...options.budgetBases, [next.rolloverStart]: { ...this.plugin.settings.monthlyBudgets } }; }
+      void saveSettingField(this.plugin, this.plugin.settings, "planning", next).catch((error: unknown) => { input.setValue(this.plugin.settings.planning.rollover); this.plugin.notice(errorMessageZh(error)); });
+    }));
+    }
+  }
   private section(title: string): void {
     new Setting(this.containerEl).setName(title).setHeading().settingEl.addClass("bookkeeping-settings-section-header");
   }
@@ -326,7 +437,7 @@ export class BookkeepingSettingTab extends PluginSettingTab {
     details.createEl("a", { text: "Easy Bookkeeping", attr: { href: PROJECT_URL, target: "_blank", rel: "noopener" } });
     details.createEl("a", { text: "作者：北漠海", attr: { href: BILIBILI_URL, target: "_blank", rel: "noopener" } });
     details.createEl("a", { text: `版本号：${__PLUGIN_VERSION__}`, attr: { href: RELEASES_URL, target: "_blank", rel: "noopener" } });
-    details.createEl("a", { text: "更新日期：2026-09-14", attr: { href: RELEASES_URL, target: "_blank", rel: "noopener" } });
+    details.createEl("a", { text: "更新日期：2026-10-25", attr: { href: RELEASES_URL, target: "_blank", rel: "noopener" } });
     footer.createDiv({ text: "本项目基于 MIT License 开源", cls: "bookkeeping-plugin-footer-license" });
   }
 

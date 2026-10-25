@@ -6,3 +6,4 @@ data.json
 *.zip
 *.map
 main.js
+.release/

@@ -1,14 +1,20 @@
-import { App, ButtonComponent, Modal, Notice, Platform, Plugin, Setting, TFile, setIcon } from "obsidian";
+import { App, ButtonComponent, Component, MarkdownRenderer, Modal, Notice, Platform, Plugin, Setting, TFile, setIcon } from "obsidian";
+import { analyze, analysisPayload, defaultAnalysisPrompt, listModels, type AnalysisScope } from "./ai";
 import { DashboardView, DASHBOARD_VIEW_TYPE } from "./dashboard-view";
 import { KeyboardEntryModal } from "./keyboard-entry-modal";
 import { BookkeepingSettingTab } from "./settings-tab";
 import { TransactionModal } from "./transaction-modal";
 import { TransactionStore, type CsvCustomFieldConfiguration } from "./transaction-store";
 import { DEFAULT_SETTINGS, customFieldKey, isCustomFieldKey, usableDefaultType, type AnnualChartConfig, type AnnualChartMetric, type BookkeepingSettings, type CalendarWeekStart, type ChartKind, type ChartMetric, type CustomFieldConfig, type DashboardChartConfig, type TableColumn, type Transaction, type TransactionType } from "./types";
-import { currentMonth, errorMessageZh, formatMoney } from "./utils";
+import { currentMonth, errorMessageZh, formatMoney, normalizeDate } from "./utils";
 import logoUrl from "./assets/branding/logo.png";
 import { I18nController, translate } from "./locales";
 import { VaultFolderSuggest } from "./vault-folder-suggest";
+import { FinanceModal, type FinancePage } from "./finance-modal";
+import { normalizeFinanceSettings } from "./finance";
+import { normalizePlanning } from "./planning";
+import { LedgerBlock } from "./ledger-block";
+import { betaEnabled, financePageEnabled, normalizeBeta } from "./beta";
 
 
 
@@ -42,10 +48,17 @@ export default class BookkeepingPlugin extends Plugin {
     this.i18n = new I18nController(() => this.settings.language);
     this.i18n.start();
     this.store = new TransactionStore(this.app, () => this.settings);
-    void this.store.cleanupPendingDeletes();
-    void this.store.syncAttachmentPreviews();
+    void (async () => {
+      try {
+        const recovered = await this.store.recoverInterruptedMigrations();
+        if (recovered) { await this.saveSettingsQuietly(); this.notice("已恢复中断的存储转换"); }
+        await this.store.cleanupPendingDeletes(); await this.store.syncAttachmentPreviews();
+      }
+      catch (error) { this.notice(errorMessageZh(error)); }
+    })();
 
     this.registerView(DASHBOARD_VIEW_TYPE, (leaf) => new DashboardView(leaf, this));
+    this.registerMarkdownCodeBlockProcessor("bookkeeping", (source, el, context) => { context.addChild(new LedgerBlock(el, this, source)); });
     this.ribbonIconEl = this.addRibbonIcon("wallet", this.t("打开记账仪表盘"), () => void this.openDashboard());
     this.app.workspace.onLayoutReady(() => this.restoreRibbonPosition());
     this.registerDomEvent(document, "pointerup", (event) => {
@@ -57,6 +70,9 @@ export default class BookkeepingPlugin extends Plugin {
     });
     this.addCommand({ id: "open-dashboard", name: this.t("打开仪表盘"), callback: () => void this.openDashboard() });
     this.addCommand({ id: "add-transaction", name: this.t("开始记账"), callback: () => this.openEntry(false) });
+    for (const [id, name, page] of [["ledger-management", "借贷管理", "loans"], ["ledger-health", "账本健康检查", "health"], ["recurring-transactions", "周期记账", "recurring"], ["transaction-templates", "记账模板", "templates"]] as const) {
+      this.addCommand({ id, name: this.t(name), checkCallback: (checking) => { if (!financePageEnabled(this.settings, page)) return false; if (!checking) this.openFinance(page); return true; } });
+    }
     this.addCommand({ id: "keyboard-entry", name: this.t("桌面版全键盘连续记账"), callback: () => this.openKeyboardEntry() });
     this.addCommand({ id: "mobile-entry", name: this.t("手机端表单记账"), callback: () => this.openMobileEntry(false) });
     this.addCommand({ id: "convert-legacy-files", name: this.t("转换旧版账目为新版Properties"), callback: () => this.openLegacyConverter() });
@@ -71,6 +87,11 @@ export default class BookkeepingPlugin extends Plugin {
     this.addSettingTab(new BookkeepingSettingTab(this.app, this));
 
     this.registerObsidianProtocolHandler("easy-bookkeeping", async (params) => {
+      if (params.id) {
+        try { const item = await this.store.transactionById(params.id); if (item) this.openMobileEntry(false, item); else this.notice("未找到账目"); }
+        catch (error) { this.notice(errorMessageZh(error)); }
+        return;
+      }
       const type = params.type === "income" ? "收入" : params.type === "transfer" ? "转账" : "支出";
       const transaction: Transaction | null = null;
       this.openEntry(false, transaction, {
@@ -82,7 +103,8 @@ export default class BookkeepingPlugin extends Plugin {
       });
     });
 
-    const schedule = (): void => this.scheduleRefresh();
+    const schedule = (file?: { path: string }): void => { this.store.invalidate(file?.path); this.scheduleRefresh(); };
+    this.registerEvent(this.app.metadataCache.on("changed", schedule));
     this.registerEvent(this.app.vault.on("create", schedule));
     this.registerEvent(this.app.vault.on("modify", schedule));
     this.registerEvent(this.app.vault.on("delete", schedule));
@@ -140,6 +162,12 @@ export default class BookkeepingPlugin extends Plugin {
     if (position < 0 || position === this.settings.ribbonPosition) return;
     this.settings.ribbonPosition = position;
     void this.saveSettingsQuietly();
+  }
+
+  openFinance(page?: FinancePage, transaction?: Transaction): void {
+    const selected = page ?? (["loans", "recurring", "templates", "currencies", "planning", "goals", "health"] as FinancePage[]).find((candidate) => financePageEnabled(this.settings, candidate));
+    if (!selected || !financePageEnabled(this.settings, selected)) return void this.notice("请先在设置中启用对应Beta功能");
+    new FinanceModal(this.app, this, selected, transaction).open();
   }
 
   openEntry(
@@ -256,6 +284,24 @@ export default class BookkeepingPlugin extends Plugin {
     new ExpressionStorageMigrationModal(this.app, this).open();
   }
 
+  openStorageMigration(target: "single" | "daily"): void {
+    if (!betaEnabled(this.settings, "storage")) return void this.notice("请先在设置中启用对应Beta功能");
+    new StorageFormatMigrationModal(this.app, this, target).open();
+  }
+
+  openAiAnalysis(transactionIds: string[] = [], scope?: AnalysisScope): void {
+    if (!betaEnabled(this.settings, "ai")) return void this.notice("请先在设置中启用对应Beta功能");
+    new AiAnalysisModal(this.app, this, transactionIds, scope).open();
+  }
+
+  async listAiModels(): Promise<string[]> {
+    return listModels(this.settings);
+  }
+
+  async testAi(): Promise<void> {
+    await analyze(this.settings, "Return a brief plain-text answer.", "Reply OK");
+  }
+
   openTagManager(focusTag = ""): void {
     new TagManagerModal(this.app, this, focusTag).open();
   }
@@ -265,11 +311,13 @@ export default class BookkeepingPlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
+    this.store?.invalidate();
     await this.saveData(this.settings);
     await this.refreshDashboards();
   }
 
   async saveSettingsQuietly(): Promise<void> {
+    this.store?.invalidate();
     await this.saveData(this.settings);
   }
 
@@ -435,6 +483,9 @@ export default class BookkeepingPlugin extends Plugin {
     delete (this.settings.keyboardShortcuts as unknown as Record<string, unknown>)["backKeyword"];
     if (this.settings.disabledLanguages.includes(this.settings.language)) this.settings.language = "zh-CN";
     this.settings.defaultType = usableDefaultType(this.settings);
+    normalizeFinanceSettings(this.settings, !loaded?.finance);
+    this.settings.beta = normalizeBeta(loaded?.beta);
+    normalizePlanning(this.settings);
     await this.saveData(this.settings);
   }
 
@@ -1054,20 +1105,127 @@ class ConfirmTagDeleteModal extends Modal {
   }
 }
 
+class StorageFormatMigrationModal extends Modal {
+  constructor(app: App, private readonly plugin: BookkeepingPlugin, private readonly target: "single" | "daily") { super(app); }
+
+  onOpen(): void {
+    this.modalEl.addClass("bookkeeping-modal", "bookkeeping-storage-migration-modal");
+    const targetLabel = this.target === "daily" ? "一天一个md文件" : "一笔账目一个md文件";
+    this.setTitle("切换账目存储格式");
+    this.contentEl.createEl("p", { text: this.plugin.t(targetLabel) });
+    this.contentEl.createEl("p", { cls: "setting-item-description", text: this.plugin.t("先备份并校验，再移除源文件。请暂停其他设备编辑；恢复备份保留在账本的_bookkeeping-recovery目录中。") });
+    const actions = this.contentEl.createDiv({ cls: "bookkeeping-modal-actions" });
+    new ButtonComponent(actions).setButtonText("取消").onClick(() => this.close());
+    new ButtonComponent(actions).setButtonText("确认转换").setIcon("arrow-left-right").setCta().onClick(() => void this.run());
+  }
+
+  private async run(): Promise<void> {
+    this.contentEl.empty(); this.setTitle("正在转换账目存储格式");
+    const status = this.contentEl.createEl("p", { text: "准备读取账目…" });
+    const progress = this.contentEl.createDiv({ cls: "bookkeeping-operation-progress" });
+    const fill = progress.createDiv({ cls: "bookkeeping-operation-progress-fill" });
+    try {
+      const result = await this.plugin.store.migrateStorageFormat(this.target, (done, total) => {
+        status.setText(this.plugin.t("正在转换") + " " + done + "/" + total + "（" + (total ? Math.round(done / total * 100) : 100) + "%）");
+        fill.setCssStyles({ width: (total ? done / total * 100 : 100) + "%" });
+      });
+      this.plugin.settings.storageFormat = this.target;
+      await this.plugin.saveSettings();
+      status.setText(this.plugin.t("转换完成") + " · " + this.plugin.t("已转换") + ": " + result.migrated + " · " + this.plugin.t("已跳过") + ": " + result.skipped);
+      fill.setCssStyles({ width: "100%" });
+      new ButtonComponent(this.contentEl).setButtonText("完成").setCta().onClick(() => this.close());
+    } catch (error) {
+      status.setText(this.plugin.t(errorMessageZh(error, "转换校验失败"))); status.addClass("mod-warning");
+      new ButtonComponent(this.contentEl).setButtonText("关闭").onClick(() => this.close());
+    }
+  }
+}
+
+class AiAnalysisModal extends Modal {
+  private prompt = "";
+  private controller: AbortController | null = null;
+  private payload: ReturnType<typeof analysisPayload> | null = null;
+  private start!: ButtonComponent;
+  private closed = false;
+  private renderedResult: Component | null = null;
+  constructor(app: App, private readonly plugin: BookkeepingPlugin, private readonly transactionIds: string[], private readonly analysisScope?: AnalysisScope) { super(app); }
+
+  onOpen(): void {
+    this.modalEl.addClass("bookkeeping-modal", "bookkeeping-ai-analysis-modal");
+    this.setTitle("AI账本分析");
+    this.prompt = this.plugin.settings.aiAnalysisPrompt;
+    const controls = this.contentEl.createDiv({ cls: "bookkeeping-period-controls" });
+    this.start = new ButtonComponent(controls).setButtonText("开始分析").setCta().setDisabled(true).onClick(() => void this.run());
+    new ButtonComponent(controls).setButtonText(this.plugin.t("停止等待")).onClick(() => this.controller?.abort());
+    this.contentEl.createEl("p", { cls: "setting-item-description", text: this.plugin.t("仅发送下方预览的汇总数据和本次提示词；密钥仅用于向所填接口认证。停止等待不会取消服务端已收到的请求。") });
+    this.contentEl.createEl("label", { text: "本次分析提示词" });
+    const prompt = this.contentEl.createEl("textarea", { cls: "bookkeeping-ai-analysis-prompt", attr: { placeholder: "可选：填写本次希望AI关注的分析角度" } });
+    prompt.value = this.prompt;
+    prompt.addEventListener("input", () => { this.prompt = prompt.value; });
+    const preview = this.contentEl.createEl("details");
+    preview.createEl("summary", { text: this.plugin.t("发送数据预览") });
+    const data = preview.createEl("pre", { cls: "bookkeeping-user-text" });
+    void (async () => {
+      try {
+        const ids = new Set(this.transactionIds);
+        const items = (await this.plugin.store.list()).filter((item) => ids.has(item.id));
+        if (this.closed) return;
+        this.payload = analysisPayload(items, this.plugin.settings.finance.baseCurrency, (type) => this.plugin.store.typeEffect(type), this.analysisScope);
+        data.setText(JSON.stringify(this.payload, null, 2));
+        this.start.setDisabled(!items.length);
+      } catch (error) { data.setText(this.plugin.t(errorMessageZh(error))); }
+    })();
+    if (!this.plugin.settings.aiEndpoint || !this.plugin.settings.aiModel) this.contentEl.createEl("p", { cls: "mod-warning", text: this.plugin.t("请先填写API地址和模型名称") });
+  }
+
+  onClose(): void { this.closed = true; this.controller?.abort(); this.renderedResult?.unload(); this.renderedResult = null; }
+
+  private async run(): Promise<void> {
+    if (this.controller || !this.payload?.transactionCount) return;
+    if (!betaEnabled(this.plugin.settings, "ai")) return void this.plugin.notice("请先在设置中启用对应Beta功能");
+    if (!this.plugin.settings.aiEndpoint || !this.plugin.settings.aiModel) return void this.plugin.notice("请先填写API地址和模型名称");
+    this.controller = new AbortController();
+    this.start.setDisabled(true);
+    this.renderedResult?.unload(); this.renderedResult = null;
+    this.contentEl.querySelector(".bookkeeping-ai-analysis-result")?.remove();
+    const result = this.contentEl.createDiv({ cls: "bookkeeping-ai-analysis-result bookkeeping-user-text" }); result.setText(this.plugin.t("正在生成分析…"));
+    try {
+      const system = defaultAnalysisPrompt(this.plugin.settings.language) + (this.prompt.trim() ? "\nUser analysis preferences:\n" + this.prompt.trim() : "");
+      const content = await analyze(this.plugin.settings, system, JSON.stringify(this.payload), this.controller.signal);
+      if (this.closed) return;
+      result.empty(); result.createEl("h3", { text: this.plugin.t("分析结果") });
+      const controls = result.createDiv({ cls: "bookkeeping-ai-result-controls" });
+      const rendered = result.createDiv({ cls: "bookkeeping-ai-analysis-text markdown-rendered" });
+      const raw = result.createEl("pre", { text: content, cls: "bookkeeping-ai-analysis-source" }); raw.hidden = true;
+      new ButtonComponent(controls).setButtonText(this.plugin.t("预览")).onClick(() => { rendered.hidden = false; raw.hidden = true; });
+      new ButtonComponent(controls).setButtonText(this.plugin.t("原文")).onClick(() => { rendered.hidden = true; raw.hidden = false; });
+      const component = new Component(); component.load(); this.renderedResult = component;
+      try { await MarkdownRenderer.render(this.app, content, rendered, "", component); }
+      catch { rendered.setText(content); rendered.addClass("is-plain-text"); }
+      if (this.closed) { component.unload(); result.remove(); }
+    } catch (error) { if (!this.closed) { result.setText(this.plugin.t(errorMessageZh(error, "AI分析失败"))); result.addClass("mod-warning"); } }
+    finally { this.controller = null; if (!this.closed) this.start.setDisabled(false); }
+  }
+}
+
 class PeriodStatsModal extends Modal {
+  private weekDate = "";
   private year: string;
+  private month: string;
+  private period: "week" | "month" | "quarter" | "year" = "year";
   private body!: HTMLElement;
   private transactions: Transaction[] = [];
 
   constructor(app: App, private readonly plugin: BookkeepingPlugin, month: string) {
     super(app);
     this.year = month.slice(0, 4);
+    this.month = month;
   }
 
   onOpen(): void {
     this.modalEl.addClass("bookkeeping-modal", "bookkeeping-period-modal");
     this.contentEl.addClass("bookkeeping-period-content");
-    this.setTitle("年度统计");
+    this.setTitle(this.plugin.t(betaEnabled(this.plugin.settings, "statistics") ? "周期统计" : "年度统计"));
     void this.load();
   }
 
@@ -1075,11 +1233,46 @@ class PeriodStatsModal extends Modal {
     this.transactions = await this.plugin.store.list();
     const years = [...new Set(this.transactions.map((item) => item.date.slice(0, 4)))].sort().reverse();
     const controls = this.contentEl.createDiv({ cls: "bookkeeping-period-controls" });
+    const mode = controls.createEl("select", { attr: { "aria-label": "统计周期" } });
+    const extended = betaEnabled(this.plugin.settings, "statistics");
+    mode.hidden = !extended;
+    const modes: Array<[typeof this.period, string]> = [["week", "周"], ["month", "月"], ["quarter", "季"], ["year", "年"]];
+    for (const [value, label] of modes) mode.createEl("option", { value, text: label });
+    mode.value = this.period;
+    mode.addEventListener("change", () => { this.period = mode.value as typeof this.period; this.renderStats(); });
     const year = controls.createEl("select", { attr: { "aria-label": "统计年份" } });
     for (const value of years.length ? years : [this.year]) year.createEl("option", { text: `${value}年`, value });
     year.value = years.includes(this.year) ? this.year : (years[0] ?? this.year);
     this.year = year.value;
-    year.addEventListener("change", () => { this.year = year.value; this.renderStats(); });
+    year.addEventListener("change", () => {
+      this.year = year.value;
+      this.month = this.year + this.month.slice(4);
+      month.value = this.month.slice(5);
+      this.renderStats();
+    });
+    const month = controls.createEl("select", { attr: { "aria-label": "统计月份" } });
+    month.hidden = !extended;
+    for (let index = 1; index <= 12; index++) {
+      const value = String(index).padStart(2, "0");
+      month.createEl("option", { value, text: index + "月" });
+    }
+    this.month = this.year + "-" + this.month.slice(5);
+    month.value = this.month.slice(5);
+    month.addEventListener("change", () => { this.month = this.year + "-" + month.value; this.renderStats(); });
+    const weekDate = controls.createEl("input", { type: "date", attr: { "aria-label": this.plugin.t("周内日期") } });
+    weekDate.value = this.month + "-01";
+    this.weekDate = weekDate.value;
+    weekDate.hidden = this.period !== "week";
+    mode.addEventListener("change", () => { weekDate.hidden = this.period !== "week"; });
+    weekDate.addEventListener("change", () => {
+      if (!normalizeDate(weekDate.value)) return;
+      this.weekDate = weekDate.value; this.month = this.weekDate.slice(0, 7); this.year = this.month.slice(0, 4);
+      if (!Array.from(year.options).some((option) => option.value === this.year)) year.createEl("option", { value: this.year, text: this.year });
+      year.value = this.year; month.value = this.month.slice(5); this.renderStats();
+    });
+    const syncWeek = (): void => { this.weekDate = this.month + "-01"; weekDate.value = this.weekDate; this.renderStats(); };
+    year.addEventListener("change", syncWeek);
+    month.addEventListener("change", syncWeek);
     new ButtonComponent(controls).setButtonText("图表管理").setIcon("panels-top-left").onClick(() => {
       new AnnualChartsManagerModal(this.app, this.plugin, () => this.renderStats()).open();
     });
@@ -1090,7 +1283,8 @@ class PeriodStatsModal extends Modal {
 
   private renderStats(): void {
     this.body.empty();
-    const items = this.transactions.filter((item) => item.date.startsWith(`${this.year}-`));
+    const range = this.currentRange();
+    const items = this.transactions.filter((item) => item.date >= range.start && item.date <= range.end);
     const income = items.filter((item) => this.plugin.store.typeEffect(item.type) === "positive").reduce((sum, item) => sum + item.amount, 0);
     const expense = items.filter((item) => this.plugin.store.typeEffect(item.type) === "negative").reduce((sum, item) => sum + item.amount, 0);
     const cards = this.body.createDiv({ cls: "bookkeeping-period-summary" });
@@ -1099,6 +1293,20 @@ class PeriodStatsModal extends Modal {
       card.createSpan({ text: String(label) });
       card.createEl("strong", { text: label === "账目" ? `${value}笔` : formatMoney(Number(value), this.plugin.settings.currency, this.plugin.settings.numberGrouping), cls: String(cls) });
     });
+    if (this.period !== "year") {
+      this.body.createEl("p", { cls: "setting-item-description", text: range.label });
+      const tableWrap = this.body.createDiv({ cls: "bookkeeping-period-table-wrap" });
+      const table = tableWrap.createEl("table", { cls: "bookkeeping-period-table" });
+      const head = table.createEl("thead").createEl("tr");
+      ["周期", "收入", "支出", "结余", "账目数"].forEach((label) => head.createEl("th", { text: label }));
+      const row = table.createEl("tbody").createEl("tr");
+      row.createEl("td", { text: range.label });
+      row.createEl("td", { text: formatMoney(income, this.plugin.settings.currency, this.plugin.settings.numberGrouping), cls: "is-positive" });
+      row.createEl("td", { text: formatMoney(expense, this.plugin.settings.currency, this.plugin.settings.numberGrouping), cls: "is-negative" });
+      row.createEl("td", { text: formatMoney(income - expense, this.plugin.settings.currency, this.plugin.settings.numberGrouping), cls: income >= expense ? "is-positive" : "is-negative" });
+      row.createEl("td", { text: items.length + "笔" });
+      return;
+    }
     const monthly = Array.from({ length: 12 }, (_, offset) => offset + 1).map((month) => {
       const prefix = `${this.year}-${String(month).padStart(2, "0")}`;
       const monthItems = items.filter((item) => item.date.startsWith(prefix));
@@ -1134,6 +1342,30 @@ class PeriodStatsModal extends Modal {
       this.renderAnnualChart(chartBody, chart, items, monthly);
     }
     if (!charts.childElementCount) charts.createDiv({ cls: "bookkeeping-empty-panel", text: "尚未显示年度图表，可点击上方“图表管理”添加。" });
+  }
+
+  private currentRange(): { start: string; end: string; label: string } {
+    if (this.period === "year") return { start: this.year + "-01-01", end: this.year + "-12-31", label: this.year };
+    const parts = this.month.split("-");
+    const year = Number(parts[0]);
+    const month = Number(parts[1]);
+    if (this.period === "month") return { start: this.month + "-01", end: this.localDateString(new Date(year, month, 0)), label: this.month };
+    if (this.period === "quarter") {
+      const firstMonth = Math.floor((month - 1) / 3) * 3 + 1;
+      const start = year + "-" + String(firstMonth).padStart(2, "0") + "-01";
+      const end = this.localDateString(new Date(year, firstMonth + 2, 0));
+      return { start, end, label: start + " ～ " + end };
+    }
+    const date = new Date((this.weekDate || this.month + "-01") + "T00:00:00");
+    const weekStart = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].indexOf(this.plugin.settings.calendarWeekStart);
+    date.setDate(date.getDate() - ((date.getDay() - weekStart + 7) % 7));
+    const start = this.localDateString(date);
+    date.setDate(date.getDate() + 6);
+    return { start, end: this.localDateString(date), label: start + " ～ " + this.localDateString(date) };
+  }
+
+  private localDateString(date: Date): string {
+    return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
   }
 
   private renderAnnualChart(parent: HTMLElement, chart: AnnualChartConfig, items: Transaction[], monthly: Array<{ month: number; income: number; expense: number; net: number; count: number }>): void {

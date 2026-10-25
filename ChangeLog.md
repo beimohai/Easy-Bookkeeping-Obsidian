@@ -1,5 +1,91 @@
 # 更新日志 Changelog
 
+## 3.0.0（2026-10-25）
+
+* 发布前真实Vault检查
+  * 恢复备份及临时删除使用Vault可索引的`_bookkeeping-recovery`和`_bookkeeping-trash`目录，修复隐藏目录导致转换、恢复和删除撤销失败；旧隐藏恢复日志通过适配器保留原件并导入，冲突时停止写入。
+  * 转换后的空目录检查实际磁盘内容后移入回收站，避免原生目录删除错误，不强制递归删除。
+  * 修复AI开始按钮文字被图标覆盖；更新开发依赖，依赖审计无已知漏洞。
+  * Fixed native Vault support-folder indexing, recovery and delete/undo; retained legacy hidden journals, trashed empty folders recoverably, restored the AI start label, and updated development dependencies.
+
+* 默认基础体验与Beta分离
+  * 以最新正式版2.0.11为基准还原六类基础设置的顺序与内容；新增功能集中到末尾“Beta功能”，总开关及单项开关默认关闭。
+  * 仪表盘、记录操作、管理页和命令按开关显示；默认保留年度统计，启用后才显示周、月、季扩展。已保存账目、每日文件和财务扩展继续兼容，关闭不删除或转换数据。
+  * AI回复改为Obsidian Markdown预览，支持段落、标题、列表、表格及原文切换；完善基于当前筛选汇总的分析提示词，明确口径、证据与数据限制。
+  * Restored stable 2.0.11 basic settings and grouped new tools under default-off Beta switches. Menus, commands, and management pages follow individual switches without deleting existing data. Annual statistics remain the default. AI replies now use Markdown preview with a source toggle and evidence-focused prompts.
+
+* 样式统一与回归修复（2026-10-25）
+  * 统一账本管理与筛选月报面板的日期、文本和下拉控件宽度，优化窄窗口布局与长按钮换行；保存失败保留表单输入并回滚模板、汇率、目标与收藏等设置变更。
+  * 对齐高级设置的输入区域；修复每日文件重复ID可能导致误改或误删、显式空ID无法修复及损坏备份导致恢复面板中断的问题。
+  * 周期规则增加日期、周期和生成上限校验；异常规则不再中断整页，重复确认不会倒退下次生成日期。
+  * 修复提醒天数大于预测天数时漏计到期待办；预算保存校验金额精度和分隔符，支持失败重试，历史预算快照不再覆盖全局基础预算。
+  * 拆分账目编辑时的类型禁用状态与底层关联账目保护保持一致。
+  * Unified management and advanced-setting form widths and responsive controls. Failed saves retain input and roll back settings changes. Fixed ambiguous daily-record updates/deletion, empty-ID repair, and null backup handling.
+  * Validated recurring schedules, isolated invalid rules, and prevented stale confirmations from moving the next date backward. Fixed reminders beyond the forecast horizon, budget validation and persistence rollback, historical budget isolation, and split-entry type control consistency.
+
+* 待办、规划与筛选月报（2026-10-23）
+  * 将待报销、待退款、部分到账进度与未来现金流合并到“待办与预测”；支持可选仪表盘到期提醒，不后台通知、不自动记账。
+  * 三点菜单新增“筛选与月报”：保存完整筛选条件，预览并生成当前筛选快照的月报，已有文件不覆盖。
+  * 新增“预算与目标”：可选结余或超支结转、按月预算快照、手动储蓄目标进度；默认不启用结转。
+  * 健康检查增加问题解释、建议及修复预览；缺失ID可确认补齐，写前校验并保留可恢复备份，冲突和疑似重复仍由用户核对。
+  * 设置增加功能开关、预测来源和天数、分页数量、月报内容与目录、嵌入条数及问题显示上限；补齐12种语言，沿用现有设置分类。
+  * 待办元数据兼容两种Markdown存储及CSV；收藏、目标与预算历史保存在data.json，关闭功能不删除数据。
+  * Consolidated pending refunds, reimbursements, partial receipt progress, and cash-flow forecasts in Tasks and forecast, with optional dashboard due reminders and no background posting or notifications.
+  * Added saved filter views and previewed report notes from the exact filtered snapshot, without overwriting existing notes.
+  * Added optional budget rollover, monthly budget snapshots, and manually tracked savings goals. Rollover remains off by default.
+  * Added human-readable diagnostics and repair previews. Missing IDs can be repaired with snapshot checks and recovery backups; conflicts and duplicates require manual review.
+  * Added feature switches and configurable forecast sources, horizons, pagination, reports, embeds, and health limits with 12-language coverage. Both storage layouts and CSV retain pending-task metadata; settings-backed data remains in data.json.
+
+* 高级记账与安全恢复（2026-10-22）
+  * 账本管理与高级记账
+    * 右上角三点菜单及通用设置新增账本管理入口，集中管理借贷、周期规则、模板、多币种、健康检查和恢复；记录级菜单提供退款、报销到账、拆分与UUID链接。
+    * 借贷支持部分结算、到期和逾期提示，本金只影响账户余额；周期记账先预览再确认，保留月末和闰年锚点，按规则与日期防止本机重复生成。
+    * 多币种保留原币金额、汇率及报价日期快照，报表统一使用本位币；支持离线手动汇率和主动获取Frankfurter参考汇率，不重算历史账目。
+    * 退款和报销保留原支出、作为关联入账；拆分校验金额合计并保留首笔ID，周期来源标识仅保留在首笔，避免重复周期警告。
+  * 存储、安全与Obsidian联动
+    * 两种Markdown模式共用记录级增删改、撤销、批量修改和CSV逻辑；保留UUID、历史禁用字段、未知属性、正文和附件预览。
+    * 存储转换和高级批量写入增加恢复日志、失败回滚与文件状态校验；支持中断恢复及安全撤销已完成操作，遇到外部修改不强制覆盖。
+    * 新增只读健康检查、报告导出、索引重建和文件事件缓存失效；支持笔记中的bookkeeping代码块及不依赖路径的账目链接。
+    * CSV保留账目ID和财务扩展，同内容不同ID不误合并，同ID冲突不静默覆盖；恢复备份、报告和失败副本不计入账目。
+  * 分析、校验与界面修复
+    * AI支持Chat Completions、Anthropic Messages及Gemini generateContent，可连接无密钥本地接口；仅发送当前筛选结果的汇总，发送前可预览数据并修改提示词。
+    * 修复跨月历史账户余额、周范围与周起始日、年月选择、零金额CSV、金额精度、仅修改日期时的重复校验和备注标签边界。
+    * 修复已有结算的原账目仍可修改类型、周期开关保存失败不回退、外币编辑汇率方向说明未更新及成功提示金额币种不一致等问题。
+    * 统一账本管理和确认弹窗样式，补充设置说明与多语言词条；保护用户文本不被翻译，并修复独立设置窗口中的翻译与动态内容更新。
+  * Ledger management and advanced bookkeeping
+    * Added a central manager in the dashboard overflow menu and General settings for loans, schedules, templates, currencies, diagnostics, and recovery. Record menus expose refunds, reimbursements, splits, and UUID links.
+    * Loans support partial settlement, due dates, and overdue status, with principal affecting balances only. Recurring entries require preview and confirmation, preserve month-end/leap-year anchors, and prevent repeated local occurrences.
+    * Currency snapshots retain original amounts, rates, and quote dates while reports use the base currency. Rates can be maintained offline or explicitly fetched from Frankfurter; historical entries are never repriced.
+    * Refunds and reimbursements remain linked inflows without reducing original expenses. Splits preserve totals and the first ID, keeping a recurring occurrence key on the first part only.
+  * Storage, safety, and Obsidian integration
+    * Unified record operations, undo, bulk updates, and CSV behavior across both Markdown layouts, preserving UUIDs, disabled and unknown properties, note bodies, and attachment previews.
+    * Added recovery journals, rollback, and file-state checks for storage conversion and advanced batches. Interrupted operations and completed backups can be safely restored without force-overwriting external edits.
+    * Added read-only health checks, exported reports, index rebuilding, event-driven cache invalidation, bookkeeping note blocks, and path-independent entry links.
+    * CSV retains IDs and financial metadata without merging distinct IDs or silently overwriting conflicts. Recovery data, reports, and failure copies are excluded from transactions.
+  * Analysis, validation, and interface fixes
+    * AI supports Chat Completions, Anthropic Messages, and Gemini generateContent, including keyless local services. Preview and edit prompts before sending aggregates from the current filtered result only.
+    * Fixed historical account balances, week boundaries/start days, year/month selection, zero-value CSV, amount precision, date-only duplicate checks, and note-tag parsing.
+    * Prevented type changes on settled originals; restored recurring-toggle state after save failures, corrected rate-direction labels after currency changes, and aligned saved-amount notices with the base currency.
+    * Aligned management and confirmation dialogs, expanded translated settings guidance, protected user text, and fixed localization of separate settings windows and dynamic content.
+
+* UUID、存储切换与分析基础（2026-10-17）
+  * UUID 与 Markdown 存储
+    * 为新版账目写入稳定 UUID；每日文件中每笔账目保留独立 UUID，支持记录级编辑、删除与撤销。
+    * 新增“一笔账目一个md文件 / 一天一个md文件”存储格式切换；先完整写入新格式，全部成功后才将旧文件移至系统回收站并回收空文件夹。
+    * 旧版账目转换会生成新版 Properties 和 UUID，并在仓库内转换成功后清除原旧文件，避免重复统计；外部导入保留原文件。
+  * 分析与自定义
+    * 新增周、月、季、年周期统计；年度视图保留月度明细和可配置图表。
+    * 新增OpenAI兼容API的本地AI账本分析配置与入口，从顶部三点菜单分析当前筛选账目的汇总数据。
+  * UUID and Markdown storage
+    * Current records receive stable UUIDs; every record in a daily file keeps its own UUID for record-level edit, delete, and undo.
+    * Added a confirmed one-record-per-file / one-file-per-day migration that writes the target layout before moving old files to the system trash.
+    * Legacy conversion creates current Properties and UUIDs, removes successfully converted in-vault source files to prevent double counting, and preserves external sources.
+  * Analysis and customization
+    * Added week, month, quarter, and year statistics; the yearly view retains monthly details and configurable charts.
+    * Added local OpenAI-compatible AI-analysis configuration and entry point; only selected-period aggregates are sent.
+
+## 历史版本
+
 * [V2.0.11](https://github.com/beimohai/Easy-Bookkeeping-Obsidian/releases/tag/2.0.11) 2026-09-14
   * 转账录入
     * 修复手机账目面板中账户字段已显示、但“转账”类型因账户条件被隐藏的界面矛盾。

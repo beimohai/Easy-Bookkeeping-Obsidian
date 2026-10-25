@@ -1,5 +1,6 @@
 import type { Language } from "../types";
 import { SETTINGS_TRANSLATIONS } from "./settings";
+import { repairTranslation } from "./repairs";
 
 export const LANGUAGE_OPTIONS: Record<Language, string> = {
   "zh-CN": "简体中文",
@@ -37,6 +38,30 @@ const EN: Record<string, string> = {
   "返回顶部按钮": "Back-to-top button",
   "返回顶部": "Back to top",
   "返回仪表盘顶部": "Back to dashboard top",
+  "账目Markdown存储": "Transaction Markdown storage",
+  "账目存储方式": "Transaction storage format",
+  "可选择一笔账目一个md文件或一天一个md文件。切换时先完整写入新格式，完成后清除旧文件和空文件夹。": "Choose one Markdown file per transaction or one per day. Switching writes the new format first, then removes old files and empty folders.",
+  "一笔账目一个md文件": "One Markdown file per transaction",
+  "一天一个md文件": "One Markdown file per day",
+  "AI账本分析": "AI bookkeeping analysis",
+  "兼容API地址": "Compatible API endpoint",
+  "填写聊天补全接口完整地址，例如https://…/v1/chat/completions。支持OpenAI兼容服务；密钥仅保存在本机插件数据中。": "Enter the full chat-completions endpoint, for example https://…/v1/chat/completions. OpenAI-compatible services are supported; the key is stored only in local plugin data.",
+  "API密钥": "API key",
+  "本地保存；留空时不会发起AI请求。": "Stored locally; no AI request is made when left blank.",
+  "模型名称": "Model name",
+  "可手动填写，也可从兼容接口读取后选择。": "Enter it manually, or fetch and select it from the compatible endpoint.",
+  "获取模型列表": "Fetch model list",
+  "测试AI连接": "Test AI connection",
+  "AI分析当前筛选账目": "Analyze current filtered transactions with AI",
+  "开始分析": "Start analysis",
+  "本次分析提示词": "Prompt for this analysis",
+  "可选：填写本次希望AI关注的分析角度": "Optional: specify what you want the AI to focus on",
+  "将分析当前筛选出的": "The current filter contains ",
+  "笔账目。仅发送这些账目的汇总数据，不发送内容、备注、标签、账户、附件或API密钥。": " transactions. Only their aggregate data is sent; descriptions, notes, tags, accounts, attachments, and the API key are not sent.",
+  "请先在设置中填写兼容API地址、API密钥和模型名称。": "Set the compatible API endpoint, API key, and model name in Settings first.",
+  "请先完成AI API配置": "Complete the AI API configuration first",
+  "正在生成分析…": "Generating analysis…",
+  "分析结果": "Analysis result",
   "自动识别设备": "Detect device automatically",
   "收入颜色": "Income color",
   "支出颜色": "Expense color",
@@ -879,6 +904,8 @@ function preservesUserValue(source: string): boolean {
 }
 
 export function translate(source: string, language: Language): string {
+  const repair = repairTranslation(source, language);
+  if (repair !== undefined) return repair;
   if (language === "zh-CN" || !source.trim()) return source;
   if (language === "en") {
     const result = translateEnglish(source);
@@ -923,7 +950,7 @@ interface TextState {
 }
 
 export class I18nController {
-  private observer: MutationObserver | null = null;
+  private readonly observers = new Map<Document, MutationObserver>();
   private readonly textStates = new WeakMap<Text, TextState>();
   private readonly attributeStates = new WeakMap<Element, Map<string, TextState>>();
 
@@ -931,51 +958,59 @@ export class I18nController {
 
   start(): void {
     this.stop();
-    this.observer = new MutationObserver((records) => {
-      for (const record of records) {
-        if (record.type === "characterData" && record.target instanceof Text) this.localizeText(record.target);
-        for (const node of Array.from(record.addedNodes)) this.localizeNode(node);
-        if (record.type === "attributes" && record.target instanceof Element) {
-          if (record.attributeName === "class" && record.target.matches(".bookkeeping-dashboard, .bookkeeping-modal, .bookkeeping-settings")) this.localizeNode(record.target);
-          else this.localizeAttributes(record.target);
-        }
-      }
-    });
-    this.observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "placeholder", "title", "aria-label"] });
+    this.observe(document);
     this.refresh();
   }
 
+  private observe(owner: Document): void {
+    if (this.observers.has(owner) || !owner.body) return;
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === "characterData" && record.target.nodeType === 3) this.localizeText(record.target as Text);
+        for (const node of Array.from(record.addedNodes)) this.localizeNode(node);
+        if (record.type === "attributes" && record.target.nodeType === 1) {
+          const element = record.target as Element;
+          if (record.attributeName === "class" && element.matches(".bookkeeping-dashboard, .bookkeeping-modal, .bookkeeping-settings")) this.localizeNode(element);
+          else this.localizeAttributes(element);
+        }
+      }
+    });
+    observer.observe(owner.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "placeholder", "title", "aria-label"] });
+    this.observers.set(owner, observer);
+  }
+
   stop(): void {
-    this.observer?.disconnect();
-    this.observer = null;
+    this.observers.forEach((observer) => observer.disconnect());
+    this.observers.clear();
   }
 
   refresh(root?: HTMLElement): void {
+    if (root) this.observe(root.ownerDocument);
     const rtl = this.getLanguage() === "ar" || this.getLanguage() === "fa";
     const elements = root
       ? [root]
-      : Array.from(document.querySelectorAll<HTMLElement>(".bookkeeping-dashboard, .bookkeeping-modal, .bookkeeping-settings"));
+      : [...this.observers.keys()].flatMap((owner) => Array.from(owner.querySelectorAll<HTMLElement>(".bookkeeping-dashboard, .bookkeeping-modal, .bookkeeping-settings")));
     elements.forEach((element) => {
       element.dir = rtl ? "rtl" : "ltr";
-      element.toggleClass("bookkeeping-rtl", rtl);
+      element.classList.toggle("bookkeeping-rtl", rtl);
       this.localizeNode(element);
     });
   }
 
   private localizeNode(node: Node): void {
     if (!this.belongsToPlugin(node)) return;
-    if (node instanceof Text) {
-      this.localizeText(node);
+    if (node.nodeType === 3) {
+      this.localizeText(node as Text);
       return;
     }
-    if (!(node instanceof Element)) return;
-    this.localizeAttributes(node);
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    if (node.nodeType !== 1) return;
+    this.localizeAttributes(node as Element);
+    const walker = (node.ownerDocument ?? document).createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const current = walker.currentNode;
       if (!this.belongsToPlugin(current)) continue;
-      if (current instanceof Text) this.localizeText(current);
-      else if (current instanceof Element) this.localizeAttributes(current);
+      if (current.nodeType === 3) this.localizeText(current as Text);
+      else if (current.nodeType === 1) this.localizeAttributes(current as Element);
     }
   }
 
@@ -1004,7 +1039,7 @@ export class I18nController {
   }
 
   private belongsToPlugin(node: Node): boolean {
-    const element = node instanceof Element ? node : node.parentElement;
+    const element = node.nodeType === 1 ? node as Element : node.parentElement;
     return Boolean(element?.closest(".bookkeeping-dashboard, .bookkeeping-modal, .bookkeeping-settings") && !element.closest(".bookkeeping-user-text"));
   }
 }

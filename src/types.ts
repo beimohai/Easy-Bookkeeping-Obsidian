@@ -1,4 +1,5 @@
 import type { TFile } from "obsidian";
+import { DEFAULT_BETA, type BetaSettings } from "./beta";
 
 export type TransactionType = string;
 export type Necessity = string;
@@ -28,6 +29,71 @@ export type DateDisplayFormat = "MM-DD" | "MM/DD" | "MM.DD" | "MM月DD日" | "DD
 export type TimeDisplayFormat = "24h" | "12h";
 export type TypeEffect = "positive" | "negative" | "neutral";
 export type CalendarWeekStart = "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday";
+/** A vault remains Markdown-first; this only changes how records are grouped. */
+export type MarkdownStorageFormat = "single" | "daily";
+export type AiProvider = "openai-compatible" | "anthropic" | "gemini";
+
+export interface FinanceDetails {
+  currency: string;
+  baseCurrency: string;
+  nativeAmount: number;
+  rate: number;
+  rateDate: string;
+  rateSource?: string;
+  kind?: "borrow" | "lend" | "repayment" | "collection" | "refund" | "reimbursement" | "split";
+  relatedId?: string;
+  party?: string;
+  dueDate?: string;
+  cashEffect?: "positive" | "negative";
+  occurrence?: string;
+  splitId?: string;
+  claim?: { kind: "refund" | "reimbursement"; amount: number; dueDate: string; closed: boolean };
+}
+export interface EntryTemplate { id: string; name: string; draft: TransactionDraft; }
+export interface RecurringRule {
+  id: string; name: string; draft: TransactionDraft;
+  startDate: string; nextDate: string; endDate: string;
+  frequency: "daily" | "weekly" | "monthly" | "yearly";
+  enabled: boolean;
+}
+export interface FinanceSettings {
+  baseCurrency: string;
+  rates: Record<string, { rate: number; date: string; source: string }>;
+  templates: EntryTemplate[];
+  recurring: RecurringRule[];
+}
+
+export interface SavedLedgerView { id: string; name: string; month: string; filters: DashboardFilterState; }
+export interface SavingsGoal { id: string; name: string; target: number; saved: number; dueDate: string; }
+export interface PlanningSettings {
+  claimsEnabled: boolean;
+  forecastEnabled: boolean;
+  goalsEnabled: boolean;
+  viewsEnabled: boolean;
+  showDueSummary: boolean;
+  dueDays: number;
+  forecastDays: number;
+  includeClaims: boolean;
+  includeLoans: boolean;
+  includeRecurring: boolean;
+  rollover: "off" | "positive" | "all";
+  rolloverStart: string;
+  budgetBases: Record<string, Record<string, number>>;
+  goals: SavingsGoal[];
+  views: SavedLedgerView[];
+  reportFolder: string;
+  reportDetails: boolean;
+  pageSize: number;
+  embedLimit: number;
+  healthLimit: number;
+}
+export const DEFAULT_PLANNING: PlanningSettings = {
+  claimsEnabled: true, forecastEnabled: true, goalsEnabled: true, viewsEnabled: true,
+  showDueSummary: false, dueDays: 7, forecastDays: 90,
+  includeClaims: true, includeLoans: true, includeRecurring: true,
+  rollover: "off", rolloverStart: "", budgetBases: {}, goals: [], views: [],
+  reportFolder: "", reportDetails: false, pageSize: 100, embedLimit: 20, healthLimit: 100
+};
 
 export interface DashboardChartConfig {
   id: string;
@@ -78,7 +144,7 @@ export interface CustomFieldConfig {
 }
 
 const RESERVED_TRANSACTION_PROPERTIES = new Set([
-  "记账插件", "账目ID", "时间", "日期", "时刻", "类型", "标签", "分类", "账户", "目标账户", "内容", "金额", "算式", "备注", "附件", "tags"
+  "记账插件", "账目ID", "账目列表", "财务扩展", "_bookkeepingBody", "_bookkeepingDaily", "时间", "日期", "时刻", "类型", "标签", "分类", "账户", "目标账户", "内容", "金额", "算式", "备注", "附件", "tags"
 ].map((property) => property.toLocaleLowerCase("zh-CN")));
 
 export const isReservedTransactionProperty = (property: string): boolean => RESERVED_TRANSACTION_PROPERTIES.has(property.trim().toLocaleLowerCase("zh-CN"));
@@ -108,9 +174,12 @@ export interface DashboardFilterState {
 }
 
 export interface BookkeepingSettings {
+  beta: BetaSettings;
   ledgerFolder: string;
   exportFolder: string;
   currency: string;
+  finance: FinanceSettings;
+  planning: PlanningSettings;
   incomeColor: string;
   expenseColor: string;
   numberGrouping: NumberGrouping;
@@ -184,6 +253,14 @@ export interface BookkeepingSettings {
   ribbonPosition: number;
   allowDuplicateContent: boolean;
   customTags: string[];
+  /** v3 record backend: one Markdown file per record, or one file per day. */
+  storageFormat: MarkdownStorageFormat;
+  /** Kept local in Obsidian plugin data. Never included in exports or AI prompts. */
+  aiProvider: AiProvider;
+  aiEndpoint: string;
+  aiApiKey: string;
+  aiModel: string;
+  aiAnalysisPrompt: string;
 }
 
 export function canRecordTransfer(settings: Pick<BookkeepingSettings, "enableType" | "enableAccount" | "accounts">): boolean {
@@ -196,6 +273,7 @@ export function usableDefaultType(settings: Pick<BookkeepingSettings, "defaultTy
 }
 
 export interface TransactionDraft {
+  finance?: FinanceDetails;
   date: string;
   time: string;
   type: TransactionType;
@@ -217,6 +295,8 @@ export interface Transaction extends TransactionDraft {
   id: string;
   file: TFile;
   legacy: boolean;
+  /** Read snapshot used to reject stale edits rather than overwrite external changes. */
+  rawProperties?: Record<string, unknown>;
 }
 
 export interface MonthSummary {
@@ -230,9 +310,12 @@ export interface MonthSummary {
 }
 
 export const DEFAULT_SETTINGS: BookkeepingSettings = {
+  beta: DEFAULT_BETA,
   ledgerFolder: "记账",
   exportFolder: "记账/导出",
   currency: "¥",
+  finance: { baseCurrency: "CNY", rates: {}, templates: [], recurring: [] },
+  planning: JSON.parse(JSON.stringify(DEFAULT_PLANNING)) as PlanningSettings,
   incomeColor: "#d9363e",
   expenseColor: "#2f6bff",
   numberGrouping: "wan",
@@ -335,7 +418,13 @@ export const DEFAULT_SETTINGS: BookkeepingSettings = {
   disabledLanguages: [],
   ribbonPosition: -1,
   allowDuplicateContent: true,
-  customTags: []
+  customTags: [],
+  storageFormat: "single",
+  aiProvider: "openai-compatible",
+  aiEndpoint: "",
+  aiApiKey: "",
+  aiModel: "",
+  aiAnalysisPrompt: ""
 };
 
 export const OPTION_FIELD_LABELS: Record<OptionField, string> = {

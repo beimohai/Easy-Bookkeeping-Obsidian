@@ -1892,6 +1892,216 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
   margin-top: 8px;
 }
 
+/* Keep advanced management aligned with the existing Obsidian settings surface. */
+.bookkeeping-finance-modal {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.bookkeeping-planning-card {
+  margin-block: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  overflow-wrap: anywhere;
+}
+
+.bookkeeping-planning-card h4 { margin: 0 0 8px; }
+.bookkeeping-planning-card p { color: var(--text-muted); margin-block: 8px; }
+.bookkeeping-planning-card > button { margin-inline-end: 8px; margin-block-start: 6px; }
+.bookkeeping-due-summary { margin-block: 0 12px; }
+.bookkeeping-planning-settings { margin-block: 8px 16px; padding-inline: 12px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
+.bookkeeping-planning-settings > summary { padding-block: 12px; cursor: pointer; font-weight: var(--font-medium); }
+
+.bookkeeping-beta-feature {
+  margin-block: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  padding-inline: 12px;
+}
+
+.bookkeeping-beta-options {
+  padding-inline-start: 12px;
+  margin-block-end: 12px;
+  border-inline-start: 2px solid var(--background-modifier-border);
+}
+
+.bookkeeping-beta-options .setting-item-info { min-width: 0; overflow-wrap: anywhere; }
+.bookkeeping-beta-options .setting-item-control:has(input:not([type="checkbox"]), select, textarea) {
+  flex: 0 0 240px;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bookkeeping-beta-options .setting-item-control :is(input:not([type="checkbox"]), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+}
+@media (max-width: 600px) {
+  .bookkeeping-beta-options .setting-item:has(input:not([type="checkbox"]), select, textarea) { flex-wrap: wrap; gap: 8px; }
+  .bookkeeping-beta-options .setting-item-control:has(input:not([type="checkbox"]), select, textarea) { flex-basis: 100%; width: 100%; }
+}
+
+.bookkeeping-ai-analysis-modal {
+  width: min(860px, calc(100vw - 32px));
+}
+
+.bookkeeping-ai-analysis-prompt {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 96px;
+  margin-block: 8px 16px;
+  resize: vertical;
+}
+
+.bookkeeping-ai-result-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-end: 16px;
+}
+
+.bookkeeping-ai-analysis-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  user-select: text;
+}
+
+.bookkeeping-ai-analysis-text p { margin-block: 0 1em; }
+.bookkeeping-ai-analysis-text :is(h2, h3) { margin-block: 1.2em .6em; }
+.bookkeeping-ai-analysis-text :is(ul, ol) { padding-inline-start: 1.6em; }
+.bookkeeping-ai-analysis-text table { display: block; max-width: 100%; overflow-x: auto; }
+.bookkeeping-ai-analysis-text.is-plain-text,
+.bookkeeping-ai-analysis-source { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.bookkeeping-ai-analysis-result [hidden] { display: none !important; }
+
+.bookkeeping-planning-settings .setting-item-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bookkeeping-planning-settings .setting-item-control:has(input:not([type="checkbox"]), select) {
+  flex: 0 0 240px;
+  min-width: 0;
+}
+
+.bookkeeping-planning-settings .setting-item-control :is(input:not([type="checkbox"]), select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+}
+
+@media (max-width: 600px) {
+  .bookkeeping-planning-settings .setting-item:has(input:not([type="checkbox"]), select) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .bookkeeping-planning-settings .setting-item-control:has(input:not([type="checkbox"]), select) {
+    flex-basis: 100%;
+    width: 100%;
+  }
+}
+.bookkeeping-finance-modal .modal-content > pre { max-height: 35vh; }
+
+.bookkeeping-finance-modal .setting-item-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bookkeeping-finance-modal .setting-item-control {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Give native date fields the same column and box model as text/select fields. */
+.bookkeeping-finance-modal .setting-item:has(input:not([type="checkbox"]), select, textarea) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 260px);
+  gap: 12px 24px;
+  align-items: center;
+}
+
+.bookkeeping-finance-modal .setting-item-control:has(input:not([type="checkbox"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+
+.bookkeeping-finance-modal .setting-item-control :is(input:not([type="checkbox"]), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  border-radius: var(--radius-s);
+  font: inherit;
+}
+
+.bookkeeping-finance-modal .setting-item-control input[type="date"] {
+  display: block;
+  height: 36px;
+}
+
+.bookkeeping-finance-modal .setting-item-control button {
+  min-height: 32px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bookkeeping-finance-modal .setting-item-info {
+  margin-inline-end: 0;
+}
+
+.bookkeeping-finance-body > button {
+  margin-inline-end: 8px;
+  margin-block: 4px 12px;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  white-space: normal;
+}
+
+.bookkeeping-finance-modal pre {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.bookkeeping-finance-modal textarea {
+  min-height: 110px;
+  max-width: 100%;
+}
+
+@media (max-width: 600px) {
+  .bookkeeping-finance-modal .setting-item:has(input:not([type="checkbox"]), select, textarea) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bookkeeping-finance-modal .setting-item {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .bookkeeping-finance-modal .setting-item-control {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .bookkeeping-finance-modal .setting-item-control :is(input, select, textarea) {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 .bookkeeping-hidden {
   display: none;
 }

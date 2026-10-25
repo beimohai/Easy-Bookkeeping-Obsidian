@@ -8,6 +8,7 @@ import { translate } from "./locales";
 type KeyboardStep = EntryField | "targetAccount";
 
 export class KeyboardEntryModal extends Modal {
+  private advancing = false;
   private readonly month: string;
   private draft: TransactionDraft;
   private step: KeyboardStep = "date";
@@ -108,6 +109,8 @@ export class KeyboardEntryModal extends Modal {
   }
 
   private async advance(): Promise<void> {
+    if (this.advancing) return;
+    this.advancing = true;
     try {
       this.errorEl.empty();
       const value = this.inputEl.value.trim();
@@ -163,7 +166,7 @@ export class KeyboardEntryModal extends Modal {
       this.errorEl.setText(errorMessageZh(error, "输入无效，请检查当前步骤"));
       this.inputEl.focus();
       this.inputEl.select();
-    }
+    } finally { this.advancing = false; }
   }
 
   private steps(): KeyboardStep[] {
