@@ -860,7 +860,7 @@ class CommunityPanelModal extends Modal {
     this.setTitle(sponsor ? "赞助与支持" : "问题反馈");
     const cards = this.contentEl.createDiv({ cls: `bookkeeping-community-cards${sponsor ? " is-sponsor" : ""}` });
     const resources = sponsor
-      ? [{ alt: "微信与支付宝收款码", url: sponsorQrUrl }]
+      ? [{ alt: "微信支付、支付宝和 USDT（Aptos）收款码", url: sponsorQrUrl }]
       : [{ alt: "QQ群588526922二维码", url: qqGroupUrl }];
     for (const resource of resources) {
       const card = cards.createDiv({ cls: "bookkeeping-community-card" });

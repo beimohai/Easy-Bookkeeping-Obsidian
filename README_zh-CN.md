@@ -250,7 +250,7 @@ limit: 20
 
 如果你喜欢我的插件，你可以在这里对我表达支持，谢谢！
 
-![微信与支付宝收款码](src/assets/community/support.png)
+[![微信支付、支付宝和 USDT（Aptos）收款码](src/assets/community/support.png)](src/assets/community/support.png)
 
 - [问题反馈](https://github.com/beimohai/Easy-Bookkeeping-Obsidian/issues)
 - [作者 GitHub](https://github.com/beimohai)

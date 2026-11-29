@@ -241,7 +241,7 @@ Ledger directory/
 
 If you like my plugin, you can support me here. Thank you!
 
-![WeChat Pay and Alipay payment codes](src/assets/community/support.png)
+[![WeChat Pay, Alipay and USDT (Aptos) payment codes](src/assets/community/support.png)](src/assets/community/support.png)
 
 - [Report a problem](https://github.com/beimohai/Easy-Bookkeeping-Obsidian/issues)
 - [Author on GitHub](https://github.com/beimohai)

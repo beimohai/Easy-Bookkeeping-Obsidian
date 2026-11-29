@@ -546,7 +546,7 @@ const EN: Record<string, string> = {
   "撤销删除时间必须是0—15秒的整数": "Undo duration must be an integer from 0 to 15 seconds",
   "打开Easy Bookkeeping GitHub主页": "Open the Easy Bookkeeping GitHub page",
   "启用": "Enable",
-  "微信与支付宝收款码": "WeChat Pay and Alipay payment codes",
+  "微信支付、支付宝和 USDT（Aptos）收款码": "WeChat Pay, Alipay and USDT (Aptos) payment codes",
   "QQ群588526922二维码": "QR code for QQ group 588526922",
   "类型名称不能重复": "Type names must be unique",
   "类型名称不能为空": "Type name cannot be empty",

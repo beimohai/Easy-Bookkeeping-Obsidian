@@ -4692,7 +4692,7 @@ body.is-mobile .bookkeeping-select-column input,
 }
 
 .bookkeeping-community-cards.is-sponsor {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .bookkeeping-community-card {
@@ -5762,4 +5762,18 @@ body:not(.is-ios):not(.is-android) .bookkeeping-modal.bookkeeping-entry-modal in
     align-items: center;
     padding-inline: 0;
   }
+}
+
+.bookkeeping-community-modal .bookkeeping-community-cards.is-sponsor .bookkeeping-community-qr {
+  display: block;
+  justify-items: start;
+  max-height: none;
+  overflow-x: auto;
+}
+
+.bookkeeping-community-modal .bookkeeping-community-cards.is-sponsor .bookkeeping-community-qr img {
+  width: 100%;
+  min-width: 640px;
+  max-width: none;
+  max-height: none;
 }
