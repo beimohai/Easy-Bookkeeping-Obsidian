@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 /** English, Traditional Chinese, French, Russian, Spanish, Arabic, Japanese, Korean, German, Portuguese, Persian. */
 const entries: Record<string, string> = {
   "Beta功能": "Beta features|Beta功能|Fonctions bêta|Бета-функции|Funciones beta|ميزات تجريبية|ベータ機能|베타 기능|Beta-Funktionen|Recursos beta|قابلیت‌های بتا",
