@@ -259,5 +259,3 @@ limit: 20
 ## 开源协议
 
 本项目基于 [GNU AGPL-3.0 License](https://github.com/beimohai/Easy-Bookkeeping-Obsidian/blob/main/LICENSE) 开源。
-
-_世界因开源更精彩_

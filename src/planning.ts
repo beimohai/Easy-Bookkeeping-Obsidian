@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { DEFAULT_PLANNING } from "./types";
 import type { BookkeepingSettings, Transaction, PlanningSettings, DashboardFilterState } from "./types";
 import { dueOccurrences, outstanding, priceDraft } from "./finance";
@@ -38,9 +56,9 @@ export function addDays(date: string, days: number): string {
 }
 export function claimProgress(source: Transaction, items: Transaction[]): { expected: number; received: number; remaining: number; closed: boolean } {
   const claim = source.finance?.claim;
-  const received = roundMoney(items.filter((item) => item.finance?.relatedId === source.id && ["refund", "reimbursement"].includes(item.finance.kind ?? "")).reduce((sum, item) => sum + item.amount, 0));
+  const received = roundMoney(items.filter((item) => item.finance?.relatedId === source.id && claim && item.finance.kind === claim.kind).reduce((sum, item) => sum + item.amount, 0));
   const expected = claim?.amount ?? 0;
-  return { expected, received, remaining: roundMoney(Math.max(0, expected - received)), closed: Boolean(claim?.closed) || received >= expected };
+  return { expected, received, remaining: roundMoney(Math.min(outstanding(source, items), Math.max(0, expected - received))), closed: Boolean(claim?.closed) || received >= expected || outstanding(source, items) === 0 };
 }
 export interface ForecastEvent { id: string; date: string; title: string; amount: number; source: "claim" | "loan" | "recurring"; overdue: boolean; }
 export function forecast(items: Transaction[], settings: BookkeepingSettings, effect: (type: string) => string, start = today(), horizon?: number): { events: ForecastEvent[]; warnings: string[] } {
@@ -85,7 +103,8 @@ export function effectiveBudgets(settings: BookkeepingSettings, items: Transacti
   let current = options.rolloverStart;
   for (let step = 0; current <= month; step++) {
     if (step > 1200) throw new Error("名称或日期无效");
-    const anchor = snapshots.filter((key) => key <= current).at(-1);
+    const anchors = snapshots.filter((key) => key <= current);
+    const anchor = anchors[anchors.length - 1];
     const budgets = anchor ? options.budgetBases[anchor]! : settings.monthlyBudgets;
     for (const [key, base] of Object.entries(budgets)) {
       if (!Number.isFinite(base) || base <= 0) continue;

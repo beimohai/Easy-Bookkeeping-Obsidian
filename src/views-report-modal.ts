@@ -1,9 +1,28 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { App, ButtonComponent, Modal, Setting, TFile } from "obsidian";
 import type BookkeepingPlugin from "./main";
 import type { DashboardFilterState, Transaction } from "./types";
 import { errorMessageZh, roundMoney } from "./utils";
 import { planningOptions } from "./planning";
 import { saveSettingField } from "./settings-write";
+import { markSettingFields } from "./settings-layout";
 import { betaEnabled } from "./beta";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -33,7 +52,7 @@ export class ViewsReportModal extends Modal {
     const t = (text: string): string => this.plugin.t(text), currency = this.plugin.settings.finance.baseCurrency;
     const income = roundMoney(this.items.filter((item) => this.plugin.store.typeEffect(item.type) === "positive").reduce((sum, item) => sum + item.amount, 0));
     const expense = roundMoney(this.items.filter((item) => this.plugin.store.typeEffect(item.type) === "negative").reduce((sum, item) => sum + item.amount, 0));
-    const lines = [`# ${this.month} ${t("月报笔记")}`, "", `${t("仅包含打开面板时的筛选结果。")}`, "", `- ${t("账目数量")}: ${this.items.length}`, `- ${t("收入")}: ${income} ${currency}`, `- ${t("支出")}: ${expense} ${currency}`, `- ${t("结余")}: ${roundMoney(income - expense)} ${currency}`, "", `\`\`\`json`, JSON.stringify({ month: this.month, filters: this.filters, ids: this.items.map((item) => item.id) }, null, 2), "\`\`\`"];
+    const lines = [`# ${this.month} ${t("月报笔记")}`, "", `${t("仅包含打开面板时的筛选结果。")}`, "", `- ${t("账目数量")}: ${this.items.length}`, `- ${t("收入")}: ${income} ${currency}`, `- ${t("支出")}: ${expense} ${currency}`, `- ${t("结余")}: ${roundMoney(income - expense)} ${currency}`, "", "```json", JSON.stringify({ month: this.month, filters: this.filters, ids: this.items.map((item) => item.id) }, null, 2), "```"];
     if (planningOptions(this.plugin.settings).reportDetails) {
       lines.push("", `| ${t("日期")} | ${t("内容")} | ${t("类型")} | ${t("分类")} | ${t("金额")} (${currency}) |`, "| --- | --- | --- | --- | ---: |");
       for (const item of this.items) lines.push(`| ${escapeReportCell(item.date)} | ${escapeReportCell(item.title)} | ${escapeReportCell(this.plugin.settings.typeLabels[item.type] ?? item.type)} | ${escapeReportCell(item.category)} | ${item.amount} |`);
@@ -70,5 +89,6 @@ export class ViewsReportModal extends Modal {
       const file: TFile = await this.app.vault.create(path, report); await this.app.workspace.getLeaf(false).openFile(file);
     });
     this.plugin.applyLanguage(body);
+    markSettingFields(body);
   }
 }

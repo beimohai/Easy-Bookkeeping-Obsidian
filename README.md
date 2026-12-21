@@ -250,5 +250,3 @@ If you like my plugin, you can support me here. Thank you!
 ## License
 
 This project is open source under the [GNU AGPL-3.0 License](https://github.com/beimohai/Easy-Bookkeeping-Obsidian/blob/main/LICENSE).
-
-_Open source makes the world more wonderful._

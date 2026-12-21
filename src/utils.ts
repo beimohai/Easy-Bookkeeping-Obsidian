@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { normalizePath } from "obsidian";
 import type { DateDisplayFormat, Language, NumberGrouping, TimeDisplayFormat, YearMonthDisplayFormat } from "./types";
 export { evaluateAmount } from "./expression";
@@ -267,4 +285,13 @@ export function parseCsv(text: string): string[][] {
   row.push(cell.trim().replace(/\r$/, ""));
   if (row.some((value) => value.length)) rows.push(row);
   return rows;
+}
+
+export function selectRecords<T extends { id: string }>(items: T[], ids: string[]): T[] {
+  const wanted = new Set(ids);
+  const result = items.filter(item => wanted.has(item.id));
+  const found = new Set(result.map(item => item.id));
+  if (found.size !== result.length || wanted.size !== ids.length) throw new Error("存在重复账目ID，请先处理冲突");
+  if (wanted.size !== found.size) throw new Error("账目已发生变化，请刷新后重试");
+  return result;
 }

@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { App, ButtonComponent, Modal, Setting, TFile } from "obsidian";
 import type BookkeepingPlugin from "./main";
 import type { RecurringRule, Transaction, TransactionDraft } from "./types";
@@ -5,6 +23,7 @@ import { blankDraft, currencyCode, draftFromTransaction, dueOccurrences, latestR
 import { currentTime, errorMessageZh, normalizeDate, today } from "./utils";
 import { TransactionModal } from "./transaction-modal";
 import { saveSettingField } from "./settings-write";
+import { markSettingFields } from "./settings-layout";
 import { betaEnabled, financePageEnabled } from "./beta";
 import { addDays, claimProgress, effectiveBudgets, forecast, HEALTH_LABELS, healthAdvice, planningOptions } from "./planning";
 
@@ -52,6 +71,7 @@ export class FinanceModal extends Modal {
     else if (this.page === "planning") await this.planning(body);
     else if (this.page === "goals") await this.goals(body);
     else if (this.source) await this.transaction(body, this.source);
+    markSettingFields(content);
   }
   private currencies(body: HTMLElement): void {
     const settings = this.plugin.settings;
@@ -148,7 +168,7 @@ export class FinanceModal extends Modal {
         finally { this.busy = false; if (!this.closed) await this.render().catch((error: unknown) => this.plugin.notice(errorMessageZh(error))); }
       })(); }));
       if (dates.length) this.button(row.controlEl, "预览并生成", async () => {
-        new FinanceConfirmModal(this.app, this.plugin, dates.join("\n"), async () => {
+        new FinanceConfirmModal(this.app, this.plugin, [rule.name, rule.draft.title, rule.draft.account, rule.draft.category, String(rule.draft.finance?.nativeAmount ?? rule.draft.amount) + " " + (rule.draft.finance?.currency ?? finance.baseCurrency) + " × " + dates.length, ...dates].join("\n"), async () => {
           for (const date of dates) {
             if (!rule.enabled || !finance.recurring.some((item) => item.id === rule.id)) throw new Error(this.t("周期规则已停用"));
             const key = `${rule.id}:${date}`;
@@ -188,7 +208,9 @@ export class FinanceModal extends Modal {
     }
   }
   private async transaction(body: HTMLElement, source: Transaction): Promise<void> {
-    const fresh = (await this.plugin.store.list()).find((item) => item.id === source.id);
+    const matches = (await this.plugin.store.list()).filter((item) => item.id === source.id);
+    if (matches.length > 1) throw new Error("存在重复账目ID，请先处理冲突");
+    const fresh = matches[0];
     if (!fresh) throw new Error(this.t("账目已发生变化，请刷新后重试"));
     body.createEl("p", { text: `${fresh.title} · ${fresh.amount} ${this.plugin.settings.finance.baseCurrency}`, cls: "bookkeeping-user-text" });
     if (betaEnabled(this.plugin.settings, "embeds")) this.button(body, "复制账目链接", async () => { await navigator.clipboard.writeText(transactionLink(this.app.vault.getName(), fresh.id)); }, false);
@@ -229,7 +251,7 @@ export class FinanceModal extends Modal {
       body.createEl("p", { text: this.t("关联金额以本位币填写；退款和报销显示为独立入账，原支出保留。") });
       this.button(body, "保存关联账目", async () => {
         if (!normalizeDate(date) || !/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) throw new Error(this.t("内容或金额无效"));
-        const draft = priceDraft({ ...blankDraft(this.plugin.settings), date, account, title: `${this.t(options[kind as keyof typeof options] ?? "关联操作")} · ${fresh.title}` }, this.plugin.settings, this.plugin.settings.finance.baseCurrency, Number(amount));
+        const draft = priceDraft({ ...blankDraft(this.plugin.settings), date, account, title: `${this.t(options[kind] ?? "关联操作")} · ${fresh.title}` }, this.plugin.settings, this.plugin.settings.finance.baseCurrency, Number(amount));
         draft.type = kind === "repayment" ? "偿还本金" : kind === "collection" ? "收回本金" : kind === "refund" ? "退款" : "报销到账";
         draft.finance = { ...draft.finance!, kind: kind as "repayment", relatedId: fresh.id, cashEffect: kind === "repayment" ? "negative" : "positive" };
         await this.plugin.store.settleRelated(fresh, draft);

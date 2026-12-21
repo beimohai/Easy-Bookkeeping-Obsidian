@@ -1,3 +1,22 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+import { selectRecords } from "./utils";
 import { App, ButtonComponent, Component, MarkdownRenderer, Modal, Notice, Platform, Plugin, Setting, TFile, setIcon } from "obsidian";
 import { analyze, analysisPayload, defaultAnalysisPrompt, listModels, type AnalysisScope } from "./ai";
 import { DashboardView, DASHBOARD_VIEW_TYPE } from "./dashboard-view";
@@ -1128,9 +1147,8 @@ class StorageFormatMigrationModal extends Modal {
       const result = await this.plugin.store.migrateStorageFormat(this.target, (done, total) => {
         status.setText(this.plugin.t("正在转换") + " " + done + "/" + total + "（" + (total ? Math.round(done / total * 100) : 100) + "%）");
         fill.setCssStyles({ width: (total ? done / total * 100 : 100) + "%" });
-      });
-      this.plugin.settings.storageFormat = this.target;
-      await this.plugin.saveSettings();
+      }, () => this.plugin.saveSettingsQuietly());
+      await this.plugin.refreshDashboards();
       status.setText(this.plugin.t("转换完成") + " · " + this.plugin.t("已转换") + ": " + result.migrated + " · " + this.plugin.t("已跳过") + ": " + result.skipped);
       fill.setCssStyles({ width: "100%" });
       new ButtonComponent(this.contentEl).setButtonText("完成").setCta().onClick(() => this.close());
@@ -1167,8 +1185,7 @@ class AiAnalysisModal extends Modal {
     const data = preview.createEl("pre", { cls: "bookkeeping-user-text" });
     void (async () => {
       try {
-        const ids = new Set(this.transactionIds);
-        const items = (await this.plugin.store.list()).filter((item) => ids.has(item.id));
+        const items = selectRecords(await this.plugin.store.list(), this.transactionIds);
         if (this.closed) return;
         this.payload = analysisPayload(items, this.plugin.settings.finance.baseCurrency, (type) => this.plugin.store.typeEffect(type), this.analysisScope);
         data.setText(JSON.stringify(this.payload, null, 2));

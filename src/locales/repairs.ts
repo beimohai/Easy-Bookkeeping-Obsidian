@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import type { Language } from "../types";
 import { FINANCE_TRANSLATIONS } from "./finance";
 import { PLANNING_TRANSLATIONS } from "./planning";
@@ -9,6 +27,7 @@ const rows: Record<string, string[]> = {
   ...BETA_TRANSLATIONS,
   ...FINANCE_TRANSLATIONS,
   ...PLANNING_TRANSLATIONS,
+  "部分账目未能读取，统计可能不完整": ["Some records could not be read. Totals may be incomplete.", "部分帳目未能讀取，統計可能不完整", "Certaines écritures sont illisibles. Totaux potentiellement incomplets.", "Некоторые записи не прочитаны. Итоги могут быть неполными.", "No se pudieron leer algunos registros. Los totales pueden estar incompletos.", "تعذرت قراءة بعض السجلات. قد تكون الإجماليات غير مكتملة.", "一部の記録を読み込めず、集計が不完全な可能性があります", "일부 기록을 읽을 수 없어 합계가 불완전할 수 있습니다", "Einige Einträge sind nicht lesbar. Summen können unvollständig sein.", "Alguns registros não puderam ser lidos. Os totais podem estar incompletos.", "برخی رکوردها خوانده نشدند. مجموع ممکن است ناقص باشد."],
   "账目文件格式不正确": ["Invalid transaction file format", "帳目檔案格式不正確", "Format de fichier d’opérations invalide", "Неверный формат файла операций", "Formato de archivo de operaciones inválido", "تنسيق ملف المعاملات غير صالح", "取引ファイルの形式が不正です", "거래 파일 형식이 잘못되었습니다", "Ungültiges Buchungsdateiformat", "Formato de ficheiro de transações inválido", "قالب فایل تراکنش نامعتبر است"],
   "每日文件内容冲突，已停止转换": ["Daily file conflict; conversion stopped", "每日檔案內容衝突，已停止轉換", "Conflit de fichier journalier ; conversion arrêtée", "Конфликт дневного файла; преобразование остановлено", "Conflicto en archivo diario; conversión detenida", "تعارض في الملف اليومي؛ توقف التحويل", "日別ファイルの競合により変換を停止しました", "일별 파일 충돌로 변환을 중지했습니다", "Konflikt in Tagesdatei; Konvertierung gestoppt", "Conflito no ficheiro diário; conversão parada", "تعارض فایل روزانه؛ تبدیل متوقف شد"],
   "恢复备份格式不正确": ["Invalid recovery backup format", "復原備份格式不正確", "Format de sauvegarde de récupération invalide", "Неверный формат резервной копии", "Formato de copia de recuperación inválido", "تنسيق نسخة الاستعادة غير صالح", "復元用バックアップの形式が不正です", "복구 백업 형식이 잘못되었습니다", "Ungültiges Wiederherstellungskopieformat", "Formato de cópia de recuperação inválido", "قالب پشتیبان بازیابی نامعتبر است"],

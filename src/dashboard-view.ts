@@ -1,3 +1,22 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+import { selectRecords } from "./utils";
 import { App, ButtonComponent, ItemView, Menu, Modal, Platform, Setting, TFile, WorkspaceLeaf, setIcon } from "obsidian";
 import type BookkeepingPlugin from "./main";
 import type { AccountConfig, BookkeepingSettings, CalendarMetric, ChartKind, ChartType, CustomFieldKey, DashboardChartConfig, DashboardFilterState, HeaderAction, Necessity, PieMetric, TableColumn, TagMetric, TagSort, Transaction, TransactionDraft, TransactionType, TrendMetric } from "./types";
@@ -7,6 +26,7 @@ import { bindPointerSort } from "./pointer-sort";
 import { addDays, effectiveBudgets, forecast, planningOptions } from "./planning";
 import { today } from "./utils";
 import { saveSettingField } from "./settings-write";
+import { markSettingFields } from "./settings-layout";
 import { ViewsReportModal } from "./views-report-modal";
 import { betaEnabled, hasFinanceFeatures, transactionActionsEnabled } from "./beta";
 
@@ -227,6 +247,7 @@ export class DashboardView extends ItemView {
     this.exportIds = filteredItems.map((item) => item.id);
     this.balanceTransactions = all;
     this.renderHeader(dashboard);
+    if (this.plugin.store.unreadableFiles) dashboard.createEl("p", { cls: "mod-warning", text: this.plugin.t("部分账目未能读取，统计可能不完整") + " · " + this.plugin.store.unreadableFiles });
     const planning = planningOptions(this.plugin.settings);
     if (betaEnabled(this.plugin.settings, "planning") && planning.showDueSummary && planning.forecastEnabled) {
       const due = addDays(today(), planning.dueDays);
@@ -399,9 +420,11 @@ export class DashboardView extends ItemView {
     if (this.plugin.settings.collapsedHeaderActions.length) menu.addSeparator();
     if (betaEnabled(this.plugin.settings, "ai")) menu.addItem((item) => item.setTitle(this.plugin.t("AI分析当前筛选账目")).setIcon("sparkles").onClick(() => this.plugin.openAiAnalysis(this.currentFilteredIds(), { month: this.month, filters: { ...this.filters } })));
     if (hasFinanceFeatures(this.plugin.settings)) menu.addItem((item) => item.setTitle(this.plugin.t("账本管理")).setIcon("landmark").onClick(() => this.plugin.openFinance()));
-    if (betaEnabled(this.plugin.settings, "views") && planningOptions(this.plugin.settings).viewsEnabled) menu.addItem((item) => item.setTitle(this.plugin.t("筛选与月报")).setIcon("bookmark").onClick(() => {
-      const ids = new Set(this.currentFilteredIds());
-      new ViewsReportModal(this.app, this.plugin, this.month, cloneDashboardFilters(this.filters), this.balanceTransactions.filter((item) => ids.has(item.id)), async (month, filters) => { this.month = month; this.filters = cloneDashboardFilters(filters); this.tablePage = 1; await this.render(); }).open();
+    if (betaEnabled(this.plugin.settings, "views")) menu.addItem((item) => item.setTitle(this.plugin.t("筛选与月报")).setIcon("bookmark").onClick(() => {
+      let snapshot: Transaction[];
+      try { snapshot = selectRecords(this.balanceTransactions, this.currentFilteredIds()); }
+      catch (error) { this.plugin.notice(errorMessageZh(error)); return; }
+      new ViewsReportModal(this.app, this.plugin, this.month, cloneDashboardFilters(this.filters), snapshot, async (month, filters) => { this.month = month; this.filters = cloneDashboardFilters(filters); this.tablePage = 1; await this.render(); }).open();
     }));
     menu.addItem((item) => item.setTitle(this.plugin.t("配置顶部按钮")).setIcon("sliders-horizontal").onClick(() => new HeaderActionsModal(this.app, this.plugin, () => this.render()).open()));
     menu.addItem((item) => item.setTitle(this.plugin.t("转换旧版账目")).setIcon("replace").onClick(() => this.plugin.openLegacyConverter()));
@@ -502,7 +525,8 @@ export class DashboardView extends ItemView {
     const titleWrap = heading.createDiv({ cls: "bookkeeping-panel-title" });
     const iconEl = titleWrap.createSpan();
     setIcon(iconEl, chart.kind === "trend" ? "chart-no-axes-combined" : chart.kind === "pie" ? "pie-chart" : chart.kind === "calendar" ? "calendar-days" : chart.kind === "budget" ? "gauge" : chart.kind === "account" ? "landmark" : "tags");
-    titleWrap.createEl("h3", { text: chart.title, attr: { title: chart.title } });
+    const label = this.filters.crossMonth && (["calendar", "trend", "budget", "account"].includes(chart.kind) || chart.metric === "accountBalance") ? chart.title + " · " + this.month : chart.title;
+    titleWrap.createEl("h3", { text: label, attr: { title: label } });
     if (chart.kind === "budget" || chart.kind === "account") {
       const quick = heading.createEl("button", { cls: "clickable-icon bookkeeping-panel-quick-action", attr: { "aria-label": chart.kind === "budget" ? "修改预算" : "管理账户与月初余额" } });
       setIcon(quick, "pencil");
@@ -949,8 +973,7 @@ export class DashboardView extends ItemView {
       scheduleSearch();
     });
     search.addEventListener("input", (event) => {
-      const inputEvent = event as InputEvent;
-      if (composing || (inputEvent.instanceOf(InputEvent) && inputEvent.isComposing)) return;
+      if (composing || ("isComposing" in event && event.isComposing === true)) return;
       scheduleSearch();
     });
     const hasFilters = this.hasActiveFilters();
@@ -1392,7 +1415,7 @@ export class DashboardView extends ItemView {
   }
 
   private async batchModifyInternal(items: Transaction[], changes: BulkEditChanges): Promise<void> {
-    for (const item of items) {
+    const updates = items.map(item => {
       const draft = this.toDraft(item);
       if (changes.date) draft.date = changes.date;
       if (changes.type) draft.type = changes.type;
@@ -1403,6 +1426,7 @@ export class DashboardView extends ItemView {
         const accountNames = this.plugin.settings.accounts.map((account) => account.name);
         draft.targetAccount = changes.targetAccount && changes.targetAccount !== draft.account
           ? changes.targetAccount
+          : draft.targetAccount && draft.targetAccount !== draft.account ? draft.targetAccount
           : accountNames.find((account) => account !== draft.account) ?? "";
       } else draft.targetAccount = "";
       if (changes.tagMode && changes.tags) {
@@ -1416,8 +1440,9 @@ export class DashboardView extends ItemView {
       if (changes.customValues) {
         for (const [fieldId, value] of Object.entries(changes.customValues)) draft.customValues[fieldId] = value;
       }
-      await this.plugin.store.update(item, draft);
-    }
+      return { item, draft };
+    });
+    await this.plugin.store.editBatch(updates);
     this.selectedIds.clear();
     await this.render();
     this.plugin.notice(`已批量修改${items.length}笔账目`);
@@ -1432,9 +1457,11 @@ export class DashboardView extends ItemView {
   }
 
   private async deleteBatchInternal(items: Transaction[]): Promise<void> {
+    selectRecords(await this.plugin.store.list(), items.map(item => item.id));
+    items = [...items].sort((a, b) => Number(Boolean(b.finance?.relatedId)) - Number(Boolean(a.finance?.relatedId)));
     const seconds = this.plugin.settings.undoDeleteSeconds;
     if (seconds <= 0) {
-      for (const item of items) await this.plugin.store.remove(item);
+      await this.plugin.store.editBatch(items.map(item => ({ item, draft: null })));
       this.selectedIds.clear();
       await this.render();
       this.plugin.notice(`已删除${items.length}笔账目`);
@@ -1444,13 +1471,15 @@ export class DashboardView extends ItemView {
     try {
       for (const item of items) pending.push(await this.plugin.store.stageRemove(item));
     } catch (error) {
+      let rollbackFailed = false;
       for (const item of pending.reverse()) {
         try {
           await this.plugin.store.undoRemove(item);
         } catch {
-          // Best-effort rollback: continue restoring other pending files.
+          rollbackFailed = true;
         }
       }
+      if (rollbackFailed) throw new Error("批量删除失败，请重新扫描后再试");
       throw error;
     }
     this.selectedIds.clear();
@@ -1464,13 +1493,14 @@ export class DashboardView extends ItemView {
     const timer = window.setTimeout(() => {
       if (finished) return;
       finished = true;
-      void Promise.all(pending.map((item) => this.plugin.store.finalizeRemove(item)));
+      void Promise.all(pending.map((item) => this.plugin.store.finalizeRemove(item))).catch(error => this.plugin.notice(errorMessageZh(error)));
     }, seconds * 1000);
     undo.addEventListener("click", () => { void (async () => {
       if (finished) return;
       finished = true;
       window.clearTimeout(timer);
-      for (const item of pending) await this.plugin.store.undoRemove(item);
+      try { for (const item of [...pending].reverse()) await this.plugin.store.undoRemove(item); }
+      catch (error) { this.plugin.notice(errorMessageZh(error)); await this.render(); return; }
       notice.hide();
       await this.render();
       this.plugin.notice(`已恢复${items.length}笔账目`);
@@ -1744,7 +1774,7 @@ export class DashboardView extends ItemView {
       if (this.typeEffect(item) === "positive") cell.addClass("bookkeeping-amount-income");
       else if (this.typeEffect(item) === "negative") cell.addClass("bookkeeping-amount-expense");
       const value = `${this.typeEffect(item) === "positive" ? "+" : this.typeEffect(item) === "negative" ? "−" : ""}${this.money(item.amount)}`;
-      if (this.canInlineEdit("amount") && item.finance) this.iconButton(cell, "pencil", value, () => this.plugin.openMobileEntry(false, item));
+      if (this.canInlineEdit("amount") && item.finance) cell.createEl("button", { cls: "bookkeeping-inline-value bookkeeping-cell-ellipsis", text: value, attr: { title: value } }).addEventListener("click", () => this.plugin.openMobileEntry(false, item));
       else if (this.canInlineEdit("amount")) this.renderInlineAmount(cell, item, value);
       else {
         cell.setText(value);
@@ -1772,7 +1802,7 @@ export class DashboardView extends ItemView {
             const draft = this.toDraft(item);
             draft.tags = draft.tags.filter((value) => value !== tag);
             draft.note = this.replaceNoteTag(draft.note, tag, null);
-            await this.plugin.store.update(item, draft);
+            await this.saveInline(item, draft);
             await this.render();
           })(); }));
           menu.addItem((menuItem) => menuItem.setTitle(this.plugin.t("全局重命名此标签")).setIcon("pencil").onClick(() => this.plugin.openTagManager(tag)));
@@ -1973,7 +2003,7 @@ export class DashboardView extends ItemView {
         }
         const draft = this.toDraft(item);
         draft.date = date;
-        await this.plugin.store.update(item, draft);
+        await this.saveInline(item, draft);
         await this.render();
       };
       input.addEventListener("keydown", (event) => {
@@ -2003,7 +2033,7 @@ export class DashboardView extends ItemView {
         }
         const draft = this.toDraft(item);
         draft[field] = next;
-        await this.plugin.store.update(item, draft);
+        await this.saveInline(item, draft);
         await this.render();
       };
       input.addEventListener("keydown", (event) => {
@@ -2045,7 +2075,7 @@ export class DashboardView extends ItemView {
             .onClick(() => { void (async () => {
               const draft = this.toDraft(item);
               draft.customValues[id] = option;
-              await this.plugin.store.update(item, draft);
+              await this.saveInline(item, draft);
               await this.render();
             })(); }));
         });
@@ -2063,7 +2093,7 @@ export class DashboardView extends ItemView {
         finished = true;
         const draft = this.toDraft(item);
         draft.customValues[id] = input.value.trim();
-        await this.plugin.store.update(item, draft);
+        await this.saveInline(item, draft);
         await this.render();
       };
       input.addEventListener("keydown", (event) => {
@@ -2102,6 +2132,7 @@ export class DashboardView extends ItemView {
     if (field === "type") {
       draft.type = value;
       if (draft.type === "转账") {
+        if (item.type === "转账") return;
         draft.targetAccount = this.plugin.settings.accounts.map((account) => account.name).find((account) => account !== draft.account) ?? "";
       } else {
         draft.targetAccount = "";
@@ -2112,7 +2143,7 @@ export class DashboardView extends ItemView {
       }
     } else if (field === "necessity") draft.necessity = value === "非必需" ? "非必需" : "必需";
     else draft[field] = value;
-    await this.plugin.store.update(item, draft);
+    await this.saveInline(item, draft);
     await this.render();
   }
 
@@ -2146,7 +2177,7 @@ export class DashboardView extends ItemView {
         draft.amount = amount;
         draft.expression = expression;
         if (draft.finance) { draft.finance = { ...draft.finance, nativeAmount: roundMoney(amount / draft.finance.rate) }; }
-        await this.plugin.store.update(item, draft);
+        await this.saveInline(item, draft);
         await this.render();
       };
       input.addEventListener("keydown", (event) => {
@@ -2182,7 +2213,7 @@ export class DashboardView extends ItemView {
         }
         const draft = this.toDraft(item);
         draft.tags = [...new Set([...draft.tags, ...additions])];
-        await this.plugin.store.update(item, draft);
+        await this.saveInline(item, draft);
         await this.render();
       };
       input.addEventListener("keydown", (event) => {
@@ -2197,6 +2228,11 @@ export class DashboardView extends ItemView {
       input.addEventListener("blur", () => void commit());
       input.focus();
     });
+  }
+
+  private async saveInline(item: Transaction, draft: TransactionDraft): Promise<void> {
+    try { await this.plugin.store.update(item, draft); }
+    catch (error) { this.plugin.notice(errorMessageZh(error)); }
   }
 
   private toDraft(item: Transaction): TransactionDraft {
@@ -2552,6 +2588,7 @@ class BudgetEditorModal extends Modal {
       } catch (cause) { error.setText(this.plugin.t(errorMessageZh(cause))); }
       finally { this.saving = false; }
     })(); });
+    markSettingFields(this.contentEl);
   }
 }
 

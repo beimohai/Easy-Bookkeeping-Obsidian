@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 .bookkeeping-dashboard {
   --bk-income: #d9363e;
   --bk-expense: #2f6bff;
@@ -1300,33 +1318,33 @@ body.is-mobile .bookkeeping-view-container {
   background: transparent;
 }
 
-.bookkeeping-row-actions .bookkeeping-delete-icon,
-.bookkeeping-dashboard button.mod-warning,
-.bookkeeping-dashboard button.mod-destructive,
-.bookkeeping-modal button.mod-warning,
-.bookkeeping-modal button.mod-destructive,
-.bookkeeping-settings button.mod-warning,
-.bookkeeping-settings button.mod-destructive,
-.bookkeeping-danger-button,
-.bookkeeping-modal button[aria-label*="删除"] {
-  color: #fff !important;
-  border-color: #d9363e !important;
-  background: #d9363e !important;
-  box-shadow: none !important;
+.bookkeeping-row-actions.bookkeeping-row-actions .bookkeeping-delete-icon,
+.bookkeeping-dashboard.bookkeeping-dashboard button.mod-warning,
+.bookkeeping-dashboard.bookkeeping-dashboard button.mod-destructive,
+.bookkeeping-modal.bookkeeping-modal button.mod-warning,
+.bookkeeping-modal.bookkeeping-modal button.mod-destructive,
+.bookkeeping-settings.bookkeeping-settings button.mod-warning,
+.bookkeeping-settings.bookkeeping-settings button.mod-destructive,
+.bookkeeping-danger-button.bookkeeping-danger-button,
+.bookkeeping-modal.bookkeeping-modal button[aria-label*="删除"] {
+  color: #fff;
+  border-color: #d9363e;
+  background: #d9363e;
+  box-shadow: none;
 }
 
-.bookkeeping-row-actions .bookkeeping-delete-icon:hover:not(:disabled),
-.bookkeeping-dashboard button.mod-warning:hover:not(:disabled),
-.bookkeeping-dashboard button.mod-destructive:hover:not(:disabled),
-.bookkeeping-modal button.mod-warning:hover:not(:disabled),
-.bookkeeping-modal button.mod-destructive:hover:not(:disabled),
-.bookkeeping-settings button.mod-warning:hover:not(:disabled),
-.bookkeeping-settings button.mod-destructive:hover:not(:disabled),
-.bookkeeping-danger-button:hover:not(:disabled),
-.bookkeeping-modal button[aria-label*="删除"]:hover:not(:disabled) {
-  color: #fff !important;
-  border-color: #be2f36 !important;
-  background: #be2f36 !important;
+.bookkeeping-row-actions.bookkeeping-row-actions .bookkeeping-delete-icon:hover:not(:disabled),
+.bookkeeping-dashboard.bookkeeping-dashboard button.mod-warning:hover:not(:disabled),
+.bookkeeping-dashboard.bookkeeping-dashboard button.mod-destructive:hover:not(:disabled),
+.bookkeeping-modal.bookkeeping-modal button.mod-warning:hover:not(:disabled),
+.bookkeeping-modal.bookkeeping-modal button.mod-destructive:hover:not(:disabled),
+.bookkeeping-settings.bookkeeping-settings button.mod-warning:hover:not(:disabled),
+.bookkeeping-settings.bookkeeping-settings button.mod-destructive:hover:not(:disabled),
+.bookkeeping-danger-button.bookkeeping-danger-button:hover:not(:disabled),
+.bookkeeping-modal.bookkeeping-modal button[aria-label*="删除"]:hover:not(:disabled) {
+  color: #fff;
+  border-color: #be2f36;
+  background: #be2f36;
 }
 
 .bookkeeping-row-actions {
@@ -1927,7 +1945,7 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
 }
 
 .bookkeeping-beta-options .setting-item-info { min-width: 0; overflow-wrap: anywhere; }
-.bookkeeping-beta-options .setting-item-control:has(input:not([type="checkbox"]), select, textarea) {
+.bookkeeping-beta-options .setting-item-control.bookkeeping-field-control {
   flex: 0 0 240px;
   min-width: 0;
   flex-wrap: wrap;
@@ -1940,8 +1958,8 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
   min-height: 36px;
 }
 @media (max-width: 600px) {
-  .bookkeeping-beta-options .setting-item:has(input:not([type="checkbox"]), select, textarea) { flex-wrap: wrap; gap: 8px; }
-  .bookkeeping-beta-options .setting-item-control:has(input:not([type="checkbox"]), select, textarea) { flex-basis: 100%; width: 100%; }
+  .bookkeeping-beta-options .setting-item.bookkeeping-field-setting { flex-wrap: wrap; gap: 8px; }
+  .bookkeeping-beta-options .setting-item-control.bookkeeping-field-control { flex-basis: 100%; width: 100%; }
 }
 
 .bookkeeping-ai-analysis-modal {
@@ -1976,14 +1994,15 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
 .bookkeeping-ai-analysis-text table { display: block; max-width: 100%; overflow-x: auto; }
 .bookkeeping-ai-analysis-text.is-plain-text,
 .bookkeeping-ai-analysis-source { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.bookkeeping-ai-analysis-result [hidden] { display: none !important; }
+.bookkeeping-ai-analysis-result .bookkeeping-ai-analysis-text[hidden],
+.bookkeeping-ai-analysis-result .bookkeeping-ai-analysis-source[hidden] { display: none; }
 
 .bookkeeping-planning-settings .setting-item-info {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.bookkeeping-planning-settings .setting-item-control:has(input:not([type="checkbox"]), select) {
+.bookkeeping-planning-settings .setting-item-control.bookkeeping-field-control {
   flex: 0 0 240px;
   min-width: 0;
 }
@@ -1996,12 +2015,12 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
 }
 
 @media (max-width: 600px) {
-  .bookkeeping-planning-settings .setting-item:has(input:not([type="checkbox"]), select) {
+  .bookkeeping-planning-settings .setting-item.bookkeeping-field-setting {
     flex-wrap: wrap;
     gap: 8px;
   }
 
-  .bookkeeping-planning-settings .setting-item-control:has(input:not([type="checkbox"]), select) {
+  .bookkeeping-planning-settings .setting-item-control.bookkeeping-field-control {
     flex-basis: 100%;
     width: 100%;
   }
@@ -2019,14 +2038,14 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
 }
 
 /* Give native date fields the same column and box model as text/select fields. */
-.bookkeeping-finance-modal .setting-item:has(input:not([type="checkbox"]), select, textarea) {
+.bookkeeping-finance-modal .setting-item.bookkeeping-field-setting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 260px);
   gap: 12px 24px;
   align-items: center;
 }
 
-.bookkeeping-finance-modal .setting-item-control:has(input:not([type="checkbox"]), select, textarea) {
+.bookkeeping-finance-modal .setting-item-control.bookkeeping-field-control {
   width: 100%;
   min-width: 0;
 }
@@ -2083,7 +2102,7 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
 }
 
 @media (max-width: 600px) {
-  .bookkeeping-finance-modal .setting-item:has(input:not([type="checkbox"]), select, textarea) {
+  .bookkeeping-finance-modal .setting-item.bookkeeping-field-setting {
     grid-template-columns: minmax(0, 1fr);
   }
   .bookkeeping-finance-modal .setting-item {
@@ -2990,7 +3009,6 @@ body .bookkeeping-modal.bookkeeping-entry-modal input[type="date"]::-webkit-cale
 @media (max-width: 600px) {
   .bookkeeping-annual-charts-manager-modal .modal-content {
     display: flex;
-    max-height: calc(100vh - 96px);
     max-height: calc(100dvh - 96px);
     min-height: 0;
     box-sizing: border-box;

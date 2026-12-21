@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { requestUrl } from "obsidian";
 import type { BookkeepingSettings, FinanceDetails, RecurringRule, Transaction, TransactionDraft } from "./types";
 import { currentTime, normalizeDate, roundMoney, today } from "./utils";
@@ -64,11 +82,11 @@ export async function latestRates(base: string, currencies: string[]): Promise<R
   base = currencyCode(base);
   const quotes = [...new Set(currencies.map(currencyCode))].filter((code) => code !== base);
   if (!quotes.length) return {};
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: number | undefined;
   const response = await Promise.race([
     requestUrl({ url: `https://api.frankfurter.dev/v2/rates?base=${base}&quotes=${quotes.join(",")}`, throw: false }),
-    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Exchange rate request timed out")), 30000); })
-  ]).finally(() => clearTimeout(timer));
+    new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new Error("Exchange rate request timed out")), 30000); })
+  ]).finally(() => { if (timer !== undefined) window.clearTimeout(timer); });
   if (response.status !== 200 || !Array.isArray(response.json)) throw new Error("Exchange rate request failed");
   const rates: Record<string, { rate: number; date: string; source: string }> = {};
   for (const row of response.json as Array<Record<string, unknown>>) {

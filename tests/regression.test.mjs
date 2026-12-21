@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -21,7 +39,7 @@ let responder = async () => ({ status: 200, json: { choices: [{ message: { conte
 const obsidian = { TFile, TFolder, normalizePath: (path) => path.replaceAll('\\', '/').replace(/\/{2,}/g, '/'), parseYaml: parse, stringifyYaml: stringify, requestUrl: (request) => responder(request) };
 const result = await build({ stdin: { contents: `export * from './src/transaction-store'; export * from './src/types'; export * from './src/utils'; export * from './src/ai'; export * from './src/finance'; export * from './src/planning'; export {translate} from './src/locales';`, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian'] });
 const mod = { exports: {} };
-runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require: (name) => name === 'obsidian' ? obsidian : require(name), crypto: webcrypto, URL, AbortController, setTimeout, clearTimeout, console });
+runInNewContext(result.outputFiles[0].text, { module: mod, exports: mod.exports, require: (name) => name === 'obsidian' ? obsidian : require(name), crypto: webcrypto, URL, AbortController, window: { setTimeout, clearTimeout }, setTimeout, clearTimeout, console });
 const { TransactionStore, DEFAULT_SETTINGS, parseNoteTags, evaluateAmount, analysisRequest, analysisText, analysisPayload, analyze, listModels, defaultAnalysisPrompt, translate } = mod.exports;
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const { priceDraft, splitDrafts, nextOccurrence, dueOccurrences, latestRates, outstanding, draftFromTransaction, normalizeFinanceSettings, transactionLink } = mod.exports;
@@ -681,3 +699,52 @@ test('AI cancellation settles locally without reporting a late result', async ()
 });
 
 test('all language selections have labels', () => { assert.equal(translate('开始分析', 'fr'), 'Lancer l’analyse'); });
+
+for (const mode of ['single', 'daily']) {
+  test(mode + ': batch move, rollback and deletion preserve unrelated records', async () => {
+    const e = environment(mode);
+    for (const [title,date] of [['a','2026-07-01'],['b','2026-07-02'],['c','2026-07-01']]) await e.store.create(draft({ title,date }));
+    const selected = (await e.store.list()).filter(t => t.title !== 'c');
+    const changes = selected.map(item => ({item,draft:{...item,date:'2026-08-01'}}));
+    let count = 0;
+    e.fault.next = (op,path) => path.endsWith('.md') && ['trash','process'].includes(op) && ++count === 2;
+    await assert.rejects(e.store.editBatch(changes));
+    assert.equal((await e.store.list()).filter(t => t.date.startsWith('2026-07')).length,3);
+    if (mode === 'single') {
+      let renames = 0;
+      e.fault.next = op => op === 'rename' && ++renames === 2;
+      await assert.rejects(e.store.editBatch(changes));
+      assert.deepEqual(Array.from(await e.store.list(), t => t.date).sort(), ['2026-07-01','2026-07-01','2026-07-02']);
+    }
+    e.fault.next = null;
+    await e.store.editBatch((await e.store.list()).filter(t=>t.title!=='c').map(item=>({item,draft:{...item,date:'2026-08-01'}})));
+    const moved = (await e.store.list()).filter(t=>t.date==='2026-08-01');
+    assert.equal(moved.length,2);
+    await e.store.editBatch(moved.map(item=>({item,draft:null})));
+    assert.equal((await e.store.list()).length,1);
+    assert.equal((await e.store.list())[0].title,'c');
+  });
+  test(mode + ': failed settings persistence restores migration sources',async()=>{
+    const e=environment(mode);await e.store.create(draft());const [original]=await e.store.list();
+    await assert.rejects(e.store.migrateStorageFormat(mode==='single'?'daily':'single',undefined,async()=>{throw Error('disk full')}),/disk full/);
+    assert.equal(e.settings.storageFormat,mode);assert.equal((await e.store.list())[0].id,original.id);
+    assert.ok(e.contents.has(original.file.path));
+  });
+}
+test('CSV conflicts are failures, identical rows only skipped',async()=>{
+  const e=environment();await e.store.create(draft());const csv=await e.store.buildCsv();
+  const repeat=await e.store.importCsv(csv);assert.equal(repeat.skipped,1);assert.equal(repeat.failures.length,0);assert.equal(repeat.failureReport,undefined);
+  const conflict=await e.store.importCsv(csv.replace('lunch','different'));assert.equal(conflict.skipped,0);assert.equal(conflict.failures.length,1);
+});
+test('ambiguous filtered export stops and malformed records flag incomplete totals',async()=>{
+  const e=environment();for(const name of ['a','b'])await e.app.vault.create('ledger/'+name+'.md',serialize(record('same')));
+  await e.app.vault.create('ledger/broken.md','---\n金额: [\n---\n');
+  await assert.rejects(e.store.buildCsv({transactionIds:['same']}),/重复/);assert.equal(e.store.unreadableFiles,1);
+});
+test('failed second attachment rolls back only the newly created file',async()=>{
+  const e=environment();let n=0;
+  e.store.saveAttachment=async()=>{if(n++)throw Error('upload');return e.app.vault.create('new.png','new')};
+  await e.app.vault.create('old.png','old');
+  await assert.rejects(e.store.saveWithAttachments(draft({attachments:['old.png']}),[{},{}]),/upload/);
+  assert.ok(!e.contents.has('new.png'));assert.equal(e.contents.get('old.png'),'old');
+});

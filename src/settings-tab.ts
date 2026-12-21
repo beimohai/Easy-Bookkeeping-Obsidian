@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { App, ButtonComponent, Modal, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
 import type { SettingDefinitionItem } from "obsidian";
 import type BookkeepingPlugin from "./main";
@@ -14,6 +32,7 @@ import { VaultFolderSuggest } from "./vault-folder-suggest";
 import { normalizePlanning, planningOptions } from "./planning";
 import { currentMonth } from "./utils";
 import { saveSettingField } from "./settings-write";
+import { markSettingFields } from "./settings-layout";
 import { BETA_LABELS, betaEnabled, type BetaFeature } from "./beta";
 
 declare const __PLUGIN_VERSION__: string;
@@ -279,6 +298,7 @@ export class BookkeepingSettingTab extends PluginSettingTab {
     this.shortcutSetting("返回上一步", "back");
     this.shortcutSetting("关闭", "close");
     this.betaSettings();
+    for (const options of Array.from(containerEl.querySelectorAll<HTMLElement>(".bookkeeping-beta-options, .bookkeeping-planning-settings"))) markSettingFields(options);
     this.renderWebsiteLinks(containerEl, true);
     this.renderPluginFooter(containerEl);
     this.plugin.applyLanguage(containerEl);

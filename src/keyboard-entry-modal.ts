@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { App, Modal, Notice } from "obsidian";
 import type { BookkeepingSettings, CustomFieldConfig, EntryField, TransactionDraft } from "./types";
 import { ENTRY_FIELD_LABELS, canRecordTransfer, customFieldDefaultValue, customFieldId, isCustomFieldKey, usableDefaultType } from "./types";
@@ -331,12 +349,9 @@ export class KeyboardEntryModal extends Modal {
   }
 
   private async finishSave(): Promise<void> {
-    for (const file of this.pendingAttachments) {
-      const stored = await this.store.saveAttachment(file, this.draft);
-      this.draft.attachments = [...new Set([...this.draft.attachments, stored.path])];
-    }
+    if (this.pendingAttachments.length) await this.store.saveWithAttachments(this.draft, this.pendingAttachments);
+    else await this.store.create(this.draft);
     this.pendingAttachments = [];
-    await this.store.create(this.draft);
     new Notice(`${translate("已记录：", this.settings.language)}${this.draft.title} ${formatMoney(this.draft.amount, this.settings.currency, this.settings.numberGrouping)}`, 1800);
     await this.onSaved();
     if (!this.settings.desktopContinuousEntry) {

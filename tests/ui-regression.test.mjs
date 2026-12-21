@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -419,3 +437,25 @@ test('stable annual view hides extended period controls', async () => {
 });
 
 after(async () => { await window.happyDOM.close(); });
+
+test('tag-only batch keeps original transfer destination',async()=>{
+  const v=Object.create(DashboardView.prototype);v.plugin=plugin();v.plugin.settings.accounts=['A','B','C'].map(name=>({name}));
+  let result;v.plugin.store.editBatch=async rows=>{result=rows[0].draft};v.selectedIds=new Set();v.render=async()=>{};
+  await v.batchModifyInternal([{...transaction('t','2026-07-01',10,'转账'),targetAccount:'C'}],{tagMode:'add',tags:['x']});
+  assert.equal(result.targetAccount,'C');assert.equal(result.tags[0],'x');
+});
+
+test('batch undo restores original before its refund regardless of selection order',async()=>{
+  const source=transaction('a','2026-07-01'), refund={...transaction('b','2026-07-02'),finance:{relatedId:'a'}};
+  const p=plugin([source,refund]), events=[], messageEl=document.body.createDiv();
+  p.settings.undoDeleteSeconds=10;
+  p.notice=()=>({messageEl,hide(){}});
+  p.store.stageRemove=async item=>{events.push('-'+item.id);return item};
+  p.store.undoRemove=async item=>{events.push('+'+item.id)};
+  const v=Object.create(DashboardView.prototype);
+  Object.assign(v,{plugin:p,selectedIds:new Set(),render:async()=>{}});
+  await v.deleteBatchInternal([source,refund]);
+  messageEl.querySelector('button').click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.deepEqual(events,['-b','-a','+a','+b']);messageEl.remove();
+});

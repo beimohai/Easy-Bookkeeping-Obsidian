@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import { App, ButtonComponent, DropdownComponent, Modal, Notice, Setting, TFile, TextComponent, setIcon } from "obsidian";
 import { canRecordTransfer, customFieldDefaultValue, customFieldId, isCustomFieldKey, usableDefaultType, type BookkeepingSettings, type Transaction, type TransactionDraft, type TransactionType } from "./types";
 import { currentTime, errorMessageZh, evaluateAmount, formatMoney, normalizeDate, parseNoteTags, today, uniqueStrings } from "./utils";
@@ -286,14 +304,10 @@ export class TransactionModal extends Modal {
     }
     if (errors.length) throw new Error(errors.join("\n"));
     const savedDraft = this.draft.finance || this.entryCurrency !== this.settings.finance.baseCurrency ? priceDraft(this.draft, this.settings, this.entryCurrency, this.draft.amount, this.entryRate) : this.draft;
-    for (const file of this.pendingAttachments) {
-      const stored = await this.store.saveAttachment(file, this.draft);
-      this.draft.attachments = [...new Set([...this.draft.attachments, stored.path])];
-    }
-    this.pendingAttachments = [];
-    savedDraft.attachments = this.draft.attachments;
-    if (this.existing) await this.store.update(this.existing, savedDraft);
+    if (this.pendingAttachments.length) await this.store.saveWithAttachments(savedDraft, this.pendingAttachments, this.existing);
+    else if (this.existing) await this.store.update(this.existing, savedDraft);
     else await this.store.create(savedDraft);
+    this.pendingAttachments = [];
     new Notice(this.existing
       ? translate("账目已更新", this.settings.language)
       : `${translate("已记录：", this.settings.language)}${this.draft.title} ${formatMoney(savedDraft.amount, this.settings.currency, this.settings.numberGrouping)}`);

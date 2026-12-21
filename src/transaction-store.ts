@@ -1,3 +1,22 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+import { selectRecords } from "./utils";
 import { App, TFile, TFolder, normalizePath, parseYaml, stringifyYaml } from "obsidian";
 import { canRecordTransfer, customFieldDefaultValue, customFieldKey, isReservedTransactionProperty, usableDefaultType } from "./types";
 import type { BookkeepingSettings, CustomFieldConfig, EntryField, MonthSummary, Transaction, TransactionDraft } from "./types";
@@ -105,6 +124,7 @@ export class TransactionStore {
   private writes: Promise<unknown> = Promise.resolve();
   private recoveryBlocked = false;
   private migrationSnapshot: Transaction[] | null = null;
+  unreadableFiles = 0;
   private cacheGeneration = 0;
   private parsedFiles = new Map<string, { stamp: string; properties: Frontmatter }>();
   private indexedTransactions: { generation: number; stamp: string; items: Transaction[] } | null = null;
@@ -180,22 +200,29 @@ export class TransactionStore {
     const generation = this.cacheGeneration;
     const clone = (items: Transaction[]): Transaction[] => items.map((item) => ({ ...item, tags: [...item.tags], attachments: [...item.attachments], customValues: { ...item.customValues }, finance: item.finance ? { ...item.finance } : undefined, rawProperties: item.rawProperties ? JSON.parse(JSON.stringify(item.rawProperties)) as Frontmatter : undefined }));
     if (stamp && this.indexedTransactions?.stamp === stamp && this.indexedTransactions.generation === generation) return clone(this.indexedTransactions.items);
+    const invalid = new Set<string>();
     for (const file of files) {
       let frontmatter: Frontmatter;
-      try { frontmatter = await this.listingProperties(file); } catch { continue; }
+      try { frontmatter = await this.listingProperties(file); } catch {
+        try { if (/^(?:记账插件|账目列表|账目ID|金额)\s*:/m.test(await this.app.vault.read(file))) invalid.add(file.path); }
+        catch { invalid.add(file.path); }
+        continue;
+      }
       if (!isFrontmatter(frontmatter)) continue;
       const dailyRecords = frontmatter["账目列表"];
       if (Array.isArray(dailyRecords)) {
         for (const record of dailyRecords) {
-          if (!isFrontmatter(record)) continue;
+          if (!isFrontmatter(record)) { invalid.add(file.path); continue; }
           const transaction = this.fromFrontmatter(file, record);
-          if (transaction) transactions.push(transaction);
+          if (transaction) transactions.push(transaction); else invalid.add(file.path);
         }
       } else {
         const transaction = this.fromFrontmatter(file, frontmatter);
         if (transaction) transactions.push(transaction);
+        else if (frontmatter["记账插件"] || "账目列表" in frontmatter || "金额" in frontmatter) invalid.add(file.path);
       }
     }
+    if (generation === this.cacheGeneration) this.unreadableFiles = invalid.size;
 
     transactions.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
     if (stamp && generation === this.cacheGeneration) this.indexedTransactions = { generation, stamp, items: transactions };
@@ -264,7 +291,7 @@ export class TransactionStore {
         const original = existing.find((item) => item.id === related.id);
         if (!original || drafts.length !== 1 || drafts[0]?.finance?.relatedId !== original.id || drafts[0].amount <= 0 || drafts[0].amount > outstanding(original, existing) + 0.001) throw new Error("Settlement exceeds outstanding amount");
         this.assertSnapshot(original.rawProperties ?? {}, related);
-        const kind = drafts[0]!.finance?.kind;
+        const kind = drafts[0].finance?.kind;
         const expected = original.finance?.kind === "borrow" ? ["repayment"] : original.finance?.kind === "lend" ? ["collection"] : this.typeEffect(original.type) === "negative" && (!original.finance?.kind || original.finance.kind === "split") ? ["refund", "reimbursement"] : [];
         if (!expected.includes(kind ?? "")) throw new Error("Invalid finance data");
       }
@@ -311,17 +338,40 @@ export class TransactionStore {
           after[path] = this.serialize(raw, this.withAttachments("", [raw]));
         }
       }
+      await this.writeBatch(before, after, existing);
+      return ids;
+    });
+  }
+
+  private async writeBatch(before: Record<string, string | null>, after: Record<string, string | null>, existing: Transaction[], moves = new Map<string, string>()): Promise<void> {
+      const settings = this.getSettings();
       const root = `${safeFolder(settings.ledgerFolder)}/_bookkeeping-recovery`;
       await this.ensureFolder(root);
       const journal = { version: 1, from: settings.storageFormat, to: settings.storageFormat, status: "prepared", operation: "batch", before, after };
       const backup = await this.app.vault.create(`${root}/${this.makeId()}.json`, JSON.stringify(journal, null, 2));
       this.migrationSnapshot = existing;
       const changed: string[] = [];
+      const renamed = new Map<string, string>();
+      const expected = { ...after };
       try {
         for (const [path, content] of Object.entries(after)) {
           if (content === null) continue;
           await this.ensureFolder(path.slice(0, path.lastIndexOf("/")));
           const file = this.app.vault.getAbstractFileByPath(path);
+          const source = moves.get(path);
+          if (source) {
+            const original = this.app.vault.getAbstractFileByPath(source);
+            if (file || !(original instanceof TFile)) throw new Error("账目已发生变化，请刷新后重试");
+            await this.app.vault.process(original, current => {
+              if (current !== before[source]) throw new Error("账目已发生变化，请刷新后重试");
+              return content;
+            });
+            expected[source] = content;
+            changed.push(source);
+            await this.app.fileManager.renameFile(original, path);
+            renamed.set(source, path);
+            continue;
+          }
           changed.push(path);
           if (file instanceof TFile) await this.app.vault.process(file, (current) => {
             if (current !== before[path]) throw new Error("账目已发生变化，请刷新后重试");
@@ -332,24 +382,102 @@ export class TransactionStore {
             await this.app.vault.create(path, content);
           }
         }
+        for (const [path, content] of Object.entries(after)) {
+          if (content !== null || renamed.has(path)) continue;
+          const file = this.app.vault.getAbstractFileByPath(path);
+          if (!(file instanceof TFile) || await this.app.vault.read(file) !== before[path]) throw new Error("账目已发生变化，请刷新后重试");
+          changed.push(path);
+          await this.app.fileManager.trashFile(file);
+        }
         await this.app.vault.modify(backup, JSON.stringify({ ...journal, status: "complete" }, null, 2));
       } catch (error) {
         try {
           for (const path of changed.reverse()) {
+            const target = renamed.get(path);
+            if (target) {
+              const moved = this.app.vault.getAbstractFileByPath(target);
+              if (!(moved instanceof TFile) || await this.app.vault.read(moved) !== after[target] || this.app.vault.getAbstractFileByPath(path)) throw new Error("存在未解决的恢复冲突，已暂停写入");
+              await this.app.fileManager.renameFile(moved, path);
+            }
             const file = this.app.vault.getAbstractFileByPath(path);
             const current = file instanceof TFile ? await this.app.vault.read(file) : null;
             if (current === before[path]) continue;
-            if (current !== after[path]) throw new Error("存在未解决的恢复冲突，已暂停写入");
+            if (current !== expected[path]) throw new Error("存在未解决的恢复冲突，已暂停写入");
             if (file instanceof TFile) {
               if (before[path] === null) await this.app.fileManager.trashFile(file);
-              else await this.app.vault.process(file, (text) => { if (text !== after[path]) throw new Error("账目已发生变化，请刷新后重试"); return before[path]!; });
-            }
+              else await this.app.vault.process(file, (text) => { if (text !== expected[path]) throw new Error("账目已发生变化，请刷新后重试"); return before[path]!; });
+            } else if (before[path] != null) await this.app.vault.create(path, before[path]);
           }
           await this.app.vault.modify(backup, JSON.stringify({ ...journal, status: "rolled-back" }, null, 2));
         } catch { this.recoveryBlocked = true; }
         throw error;
       } finally { this.migrationSnapshot = null; }
-      return ids;
+  }
+
+  async editBatch(changes: Array<{ item: Transaction; draft: TransactionDraft | null }>): Promise<void> {
+    return this.exclusive(async () => {
+      if (!changes.length) return;
+      const existing = await this.list();
+      const ids = new Set(changes.map(({ item }) => item.id));
+      selectRecords(existing, [...ids]);
+      if (ids.size !== changes.length) throw new Error("存在重复账目ID，请先处理冲突");
+      const before: Record<string, string | null> = {}, after: Record<string, string | null> = {};
+      const load = async (path: string) => {
+        if (!(path in before)) {
+          const file = this.app.vault.getAbstractFileByPath(path);
+          before[path] = after[path] = file instanceof TFile ? await this.app.vault.read(file) : null;
+        }
+        return after[path];
+      };
+      const relations = new Map<string, Transaction[]>();
+      for (const row of existing) {
+        const parent = row.finance?.relatedId;
+        if (parent) { const group = relations.get(parent) ?? []; group.push(row); relations.set(parent, group); }
+      }
+      const removed = new Set(changes.filter(c => !c.draft).map(c => c.item.id));
+      const moves = new Map<string, string>();
+      const moving = new Set(changes.filter(c => c.draft?.date !== c.item.date).map(c => c.item.id));
+      const titles = new Set(existing.filter(t => !moving.has(t.id)).map(t => t.date + ":" + t.title.trim().toLocaleLowerCase("zh-CN")));
+      for (const { item, draft } of changes) {
+        const path = item.file.path;
+        if (!path.startsWith(safeFolder(this.getSettings().ledgerFolder) + "/") || this.excludedPath(path) || draft && !normalizeDate(draft.date)) throw new Error("账目已发生变化，请刷新后重试");
+        const content = await load(path);
+        if (!content) throw new Error("账目已发生变化，请刷新后重试");
+        const doc = this.document(content);
+        const daily = Array.isArray(doc.properties["账目列表"]);
+        const records = daily ? this.dailyRecords(doc.properties) : [doc.properties];
+        const raw = daily ? records.find(r => r["账目ID"] === item.id) : doc.properties;
+        if (!raw) throw new Error("账目已发生变化，请刷新后重试");
+        this.assertSnapshot(raw, item);
+        const linked = relations.get(item.id) ?? [];
+        if (!draft && linked.some(t => !removed.has(t.id))) throw new Error("Remove related settlements first");
+        if (draft && (item.finance?.kind || linked.length) && draft.type !== item.type) throw new Error("Linked transaction type cannot be changed");
+        const next = draft && this.mergeRecord(raw, draft, item);
+        const move = draft && draft.date !== item.date;
+        const rows = records.flatMap(r => r !== raw ? [r] : next && !move ? [next] : []);
+        after[path] = daily ? this.serialize({ ...doc.properties, "账目列表": rows }, this.withAttachments(doc.body, rows))
+          : next && !move ? this.serialize(next, this.withAttachments(doc.body, rows)) : null;
+        if (!draft || !next) continue;
+        const key = draft.date + ":" + draft.title.trim().toLocaleLowerCase("zh-CN");
+        if (move && !this.getSettings().allowDuplicateContent && titles.has(key)) throw new Error("同日内容重复");
+        titles.add(key);
+        if (!move) continue;
+        if (daily) {
+          const target = this.storagePathForDraft(draft, "daily");
+          const text = await load(target);
+          const dest = text == null ? { properties: { "记账插件": true, "账目列表": [] }, body: "" } : this.document(text);
+          const merged = [...this.dailyRecords(dest.properties), next];
+          after[target] = this.serialize({ ...dest.properties, "账目列表": merged }, this.withAttachments(dest.body, merged));
+        } else {
+          const folder = safeFolder(this.getSettings().ledgerFolder) + "/" + draft.date.replace(/-/g, "/");
+          let target = this.uniquePath(folder, item.file.basename);
+          for (let n = 2; target in after; n++) target = this.uniquePath(folder, item.file.basename + "-" + n);
+          moves.set(target, path);
+          before[target] = null;
+          after[target] = this.serialize(next, this.withAttachments(doc.body, [next]));
+        }
+      }
+      await this.writeBatch(before, after, existing, moves);
     });
   }
 
@@ -591,6 +719,25 @@ export class TransactionStore {
     }
   }
 
+  async saveWithAttachments(draft: TransactionDraft, pending: File[], original?: Transaction | null): Promise<void> {
+    const created: TFile[] = [];
+    try {
+      for (const file of pending) created.push(await this.saveAttachment(file, draft));
+      const saved = { ...draft, attachments: [...new Set([...draft.attachments, ...created.map(file => file.path)])] };
+      if (original) await this.update(original, saved);
+      else await this.create(saved);
+    } catch (error) {
+      if (created.length) {
+        this.invalidate();
+        const referenced = new Set((await this.list()).flatMap(item => item.attachments));
+        for (const file of created) {
+          if (!referenced.has(file.path) && this.app.vault.getAbstractFileByPath(file.path) === file) await this.app.fileManager.trashFile(file);
+        }
+      }
+      throw error;
+    }
+  }
+
   async saveAttachment(file: File, draft: Pick<TransactionDraft, "date" | "time" | "title">): Promise<TFile> {
     const settings = this.getSettings();
     const [year = "0000", month = "00", day = "00"] = draft.date.split("-");
@@ -787,15 +934,15 @@ export class TransactionStore {
     }, true);
   }
 
-  async migrateStorageFormat(target: "single" | "daily", onProgress?: (done: number, total: number) => void): Promise<StorageMigrationResult> {
+  async migrateStorageFormat(target: "single" | "daily", onProgress?: (done: number, total: number) => void, persist?: () => Promise<void>): Promise<StorageMigrationResult> {
     return this.exclusive(async () => {
       this.migrationSnapshot = await this.list();
-      try { return await this.migrateStorageFormatInternal(target, onProgress); }
+      try { return await this.migrateStorageFormatInternal(target, onProgress, persist); }
       finally { this.migrationSnapshot = null; }
     });
   }
 
-  private async migrateStorageFormatInternal(target: "single" | "daily", onProgress?: (done: number, total: number) => void): Promise<StorageMigrationResult> {
+  private async migrateStorageFormatInternal(target: "single" | "daily", onProgress?: (done: number, total: number) => void, persist?: () => Promise<void>): Promise<StorageMigrationResult> {
     const from = this.getSettings().storageFormat;
     const root = `${safeFolder(this.getSettings().ledgerFolder)}/`;
     const before = new Map<string, string | null>();
@@ -889,7 +1036,12 @@ export class TransactionStore {
       targetIds.set(id, record);
       migrated++;
     }
-    if (!sourceFiles.length) { this.getSettings().storageFormat = target; return { migrated, skipped, from, to: target }; }
+    const saveMode = async () => {
+      this.getSettings().storageFormat = target;
+      try { await persist?.(); }
+      catch (error) { this.getSettings().storageFormat = from; throw error; }
+    };
+    if (!sourceFiles.length) { await saveMode(); return { migrated, skipped, from, to: target }; }
     const recoveryFolder = `${root}_bookkeeping-recovery`;
     await this.ensureFolder(recoveryFolder);
     const journal = await this.app.vault.create(`${recoveryFolder}/${this.makeId()}.json`, JSON.stringify({ version: 1, from, to: target, status: "prepared", before: Object.fromEntries(before), after: Object.fromEntries(after) }, null, 2));
@@ -921,12 +1073,14 @@ export class TransactionStore {
         await this.app.fileManager.trashFile(file);
       }
       await this.removeEmptyMigrationFolders(sourceFiles);
+      await saveMode();
       await this.app.vault.modify(journal, JSON.stringify({ version: 1, from, to: target, status: "complete", before: Object.fromEntries(before), after: Object.fromEntries(after) }, null, 2));
-      this.getSettings().storageFormat = target;
       return { migrated, skipped, from, to: target };
     } catch (error) {
       // Restore sources first. Never overwrite a concurrent external edit.
       let recoveryFailed = false;
+      const revertMode = this.getSettings().storageFormat !== from;
+      this.getSettings().storageFormat = from;
       for (const path of [...changed].sort((a, b) => Number(after.get(b) === null) - Number(after.get(a) === null))) {
         if (recoveryFailed && after.get(path) !== null) continue;
         try {
@@ -944,6 +1098,7 @@ export class TransactionStore {
           }
         } catch { recoveryFailed = true; }
       }
+      if (revertMode) try { await persist?.(); } catch { recoveryFailed = true; }
       if (recoveryFailed) { this.recoveryBlocked = true; throw new Error(`转换未完成，恢复备份保存在：${journal.path}`); }
       await this.app.vault.modify(journal, JSON.stringify({ version: 1, from, to: target, status: "rolled-back", before: Object.fromEntries(before), after: Object.fromEntries(after) }, null, 2));
       throw error;
@@ -1154,11 +1309,14 @@ export class TransactionStore {
     return this.exclusive(async () => {
       const transactions = await this.list();
       for (const file of new Set(transactions.map((item) => item.file))) {
-        await this.app.vault.process(file, (content) => {
+        const sync = (content: string): string => {
           const doc = this.document(content);
           const records = Array.isArray(doc.properties["账目列表"]) ? this.dailyRecords(doc.properties) : [doc.properties];
-          return this.serialize(doc.properties, this.withAttachments(doc.body, records));
-        });
+          const body = this.withAttachments(doc.body, records);
+          return body === doc.body ? content : content.slice(0, content.length - doc.body.length) + body;
+        };
+        const content = await this.app.vault.read(file);
+        if (sync(content) !== content) await this.app.vault.process(file, sync);
       }
       return transactions.length;
     });
@@ -1256,9 +1414,8 @@ export class TransactionStore {
   async buildCsv(options: ExportOptions = {}): Promise<string> {
     const settings = this.getSettings();
     const customFields = settings.customFields;
-    const allowedIds = options.transactionIds ? new Set(options.transactionIds) : null;
-    const transactions = (await this.list()).filter((item) => {
-      if (allowedIds && !allowedIds.has(item.id)) return false;
+    const all = await this.list();
+    const transactions = (options.transactionIds ? selectRecords(all, options.transactionIds) : all).filter((item) => {
       if (options.dateFrom && item.date < options.dateFrom) return false;
       if (options.dateTo && item.date > options.dateTo) return false;
       return true;
@@ -1379,7 +1536,9 @@ export class TransactionStore {
     if ((indexes["date"] ?? -1) < 0 || (indexes["amount"] ?? -1) < 0) throw new Error("CSV至少需要日期和金额两列");
     const currentRecords = await this.list();
     const existing = new Set(currentRecords.map((item) => this.fingerprint(item)));
-    const knownIds = new Map<string, TransactionDraft>(currentRecords.map((item) => [item.id, item]));
+    const knownIds = new Map<string, TransactionDraft>();
+    const ambiguous = new Set<string>();
+    for (const item of currentRecords) { if (knownIds.has(item.id)) ambiguous.add(item.id); knownIds.set(item.id, item); }
     const failures: ImportFailure[] = [];
     let imported = 0;
     let skipped = 0;
@@ -1454,12 +1613,14 @@ export class TransactionStore {
         }
         const fingerprint = this.fingerprint(draft);
         const importedId = get("id");
+        if (ambiguous.has(importedId)) throw new Error("存在重复账目ID，请先处理冲突");
         const known = importedId ? knownIds.get(importedId) : undefined;
         const comparable = (item: TransactionDraft): unknown => ({ date: item.date, time: item.time, type: item.type, amount: item.amount, title: item.title, note: item.note, category: item.category, necessity: item.necessity, account: item.account, targetAccount: item.targetAccount, tags: item.tags, attachments: item.attachments, customValues: item.customValues, finance: item.finance });
         if (known && this.canonical(comparable(known)) !== this.canonical(comparable(draft))) throw new Error("存在重复账目ID，请先处理冲突");
         if (known || !importedId && existing.has(fingerprint)) {
           skipped++;
-          throw new Error("疑似重复账目，已跳过");
+          onProgress?.(index + 1, dataRows.length);
+          continue;
         }
         await this.create(draft, Boolean(importedId), true, importedId);
         if (importedId) knownIds.set(importedId, draft);
@@ -1470,9 +1631,8 @@ export class TransactionStore {
       }
       if ((index + 1) % 10 === 0 || index + 1 === dataRows.length) onProgress?.(index + 1, dataRows.length);
     }
-    const realFailures = failures.filter((failure) => !failure.reason.includes("重复"));
     const failureReport = failures.length ? await this.writeImportFailureReport(headers, failures) : undefined;
-    return { imported, skipped, failures: realFailures, failureReport };
+    return { imported, skipped, failures, failureReport };
   }
 
   private splitCsvDocument(text: string): { body: string; configuration: CsvCustomFieldConfiguration | null } {

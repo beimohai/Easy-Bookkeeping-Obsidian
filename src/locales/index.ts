@@ -1,3 +1,21 @@
+/*
+ * Easy-Bookkeeping-Obsidian
+ * Copyright (C) 2025 Bei Mohai (beimohai)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 import type { Language } from "../types";
 import { SETTINGS_TRANSLATIONS } from "./settings";
 import { repairTranslation } from "./repairs";
@@ -821,7 +839,7 @@ const englishFragments = Object.entries(EN).sort(([left], [right]) => right.leng
 const traditionalFragments = Object.entries(TW_PHRASES).sort(([left], [right]) => right.length - left.length);
 
 function translateEnglish(source: string): string {
-  if (EN[source]) return EN[source] as string;
+  if (EN[source]) return EN[source];
   const directPatterns: Array<[RegExp, (...matches: string[]) => string]> = [
     [/^在(.+)新建账目$/u, (_, month) => `Add transaction in ${month.replace(/年/u, "-").replace(/月/u, "")}`],
     [/^记账月份：(.+)$/u, (_, month) => `Transaction month: ${month.replace(/年/u, "-").replace(/月/u, "")}`],
@@ -914,7 +932,7 @@ export function translate(source: string, language: Language): string {
   }
   if (language !== "zh-TW") {
     const dictionary = { ...(LOCALE_TERMS[language] ?? {}), ...(LOCALE_DYNAMIC_TERMS[language] ?? {}), ...(LOCALE_PHRASES[language] ?? {}), ...(LOCALE_ENTRY_TERMS[language] ?? {}), ...(LOCALE_DEFAULT_DATA_TERMS[language] ?? {}), ...(SETTINGS_TRANSLATIONS[language] ?? {}) };
-    if (dictionary[source]) return dictionary[source] as string;
+    if (dictionary[source]) return dictionary[source];
     const templates = LOCALE_TEMPLATES[language];
     const addIn = source.match(/^在(.+)新建账目$/u);
     if (addIn?.[1] && templates) return applyTemplate(templates.addIn, addIn[1]);
@@ -932,7 +950,7 @@ export function translate(source: string, language: Language): string {
     if (sortStatus) return sortStatus.slice(1).map((part) => dictionary[part] ?? EN[part] ?? part).join("");
     const count = source.match(/^(\d+)笔$/u);
     if (count) return `${count[1]}${dictionary["笔"] ?? EN["笔"] ?? ""}`;
-    if (EN[source]) return EN[source] as string;
+    if (EN[source]) return EN[source];
     const english = translateEnglish(source);
     if (!/[\u3400-\u9fff]/u.test(english) || preservesUserValue(source)) return english;
     let result = source;

@@ -1,5 +1,14 @@
 # 更新日志 Changelog
 
+## 未发布 Unreleased
+
+* 修复批量修改转账、跨日移动、关联账目撤销和附件保存失败时的处理，完善存储转换回滚、CSV冲突提示和筛选范围校验。
+* Fixed batch transfers, date changes, linked transaction undo and attachment cleanup. Improved migration rollback, CSV conflict reporting and filtered selection checks.
+
+* 修复发布审查中的类型安全、无必要断言及字符串转义警告；查询参数使用明确类型，日期和预算快照不再依赖ES2022数组接口。
+* AI、汇率与笔记嵌入使用窗口计时器；CSS使用渲染标记类替代`:has()`，通过选择器优先级替代`!important`，去除重复声明，保持设置分类及布局。
+* Fixed review warnings for types, assertions, escapes, and window timers. Replaced relational CSS selectors and important declarations while preserving layout. Details: [review verification](docs/review-fixes-2026-10-25.md).
+
 ## 3.0.0（2026-10-25）
 
 * 发布前真实Vault检查
